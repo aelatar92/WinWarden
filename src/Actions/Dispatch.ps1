@@ -28,7 +28,7 @@ function Invoke-WinWardenActionVerb {
         'State'    { return (& "Get-WinWarden${t}State" -Action $Action -UserRoot $UserRoot) }
         'Test'     { return (& "Test-WinWarden${t}Applied" -Action $Action -UserRoot $UserRoot) }
         'Apply'    { & "Invoke-WinWarden${t}Apply" -Action $Action -UserRoot $UserRoot; return }
-        'Restore'  { & "Restore-WinWarden${t}State" -Action $Action -State $State -UserRoot $UserRoot; return }
+        'Restore'  { return (& "Restore-WinWarden${t}State" -Action $Action -State $State -UserRoot $UserRoot) }
         'Describe' { return (& "Get-WinWarden${t}Description" -Action $Action) }
         'Format'   { return (& "Format-WinWarden${t}State" -State $State) }
     }
@@ -39,7 +39,7 @@ function Get-WinWardenActionDefaultState {
     param($Action, [string]$UserRoot)
     switch ($Action.Type) {
         'Registry' { return (Get-WinWardenRegistryDefaultState -Action $Action -UserRoot $UserRoot) }
-        'Exec' { return [pscustomobject]@{ Applied = $false } }      # Restore runs the Revert code
+        'Exec' { return [pscustomobject]@{ Applied = $false; Captured = $null } }   # Restore runs the Revert code with its defaults
         'FirewallRule' { return [pscustomobject]@{ Exists = $false } } # rule did not exist by default
         'Service' {
             if ($Action.Default) { return [pscustomobject]@{ Exists = $true; StartupType = $Action.Default } }

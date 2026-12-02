@@ -9,6 +9,7 @@
 #>
 param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
+$script:WinWardenTestMode = $true   # lets the test data folder (WinWarden_DATA) be used even when elevated
 $repo = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $repo 'src'
 $env:WinWarden_DATA = Join-Path $env:TEMP ('WinWarden-tests-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
@@ -349,9 +350,11 @@ Test-Case 'benchmark measures, saves and compares' {
 }
 
 Write-Host "`nFirewall center" -ForegroundColor Cyan
-Test-Case 'lockdown allow-list always keeps core Windows networking' {
+Test-Case 'lockdown keeps core networking services but not svchost as a whole' {
     $l = @(Get-WinWardenLockdownAllowList)
-    Assert-True ($l -contains "$env:SystemRoot\System32\svchost.exe") 'svchost missing'
+    Assert-True ($l -notcontains "$env:SystemRoot\System32\svchost.exe") 'svchost allowed wholesale (DiagTrack would get out)'
+    foreach ($s in 'Dnscache', 'Dhcp', 'NlaSvc', 'wuauserv') { Assert-True ($script:WinWardenLockdownServices -contains $s) "$s missing" }
+    Assert-True ($script:WinWardenLockdownServices -notcontains 'DiagTrack') 'telemetry service allowed'
 }
 if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Test-Case 'FirewallRuleState toggle is undoable' {
@@ -365,6 +368,190 @@ if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::
         } finally { Remove-NetFirewallRule -Name $n -ErrorAction SilentlyContinue }
     }
 } else { Write-Host '  SKIP  FirewallRuleState toggle (needs administrator)' -ForegroundColor DarkGray }
+Write-Host "`n1.1.1: review fixes (negative tests)" -ForegroundColor Cyan
+$execItem = [pscustomobject]@{ Id = 'Test.Exec'; Title = 'Exec test'; Description = 'x'; Kind = 'Tweak'; Risk = 'Safe'; Category = 'Test'; Group = 'G'; Supported = $true; Reversible = $true
+    Actions = @([pscustomobject]@{ Type = 'Exec'; Label = 'exec test'
+            Apply = "Set-ItemProperty -Path '$testKey' -Name E -Value 1 -Type DWord"
+            Capture = "(Get-ItemProperty -Path '$testKey' -ErrorAction SilentlyContinue).E"
+            Revert = "if (`$null -eq `$Captured) { Remove-ItemProperty -Path '$testKey' -Name E -ErrorAction SilentlyContinue } else { Set-ItemProperty -Path '$testKey' -Name E -Value `$Captured -Type DWord }"
+            Test = "(Get-ItemProperty -Path '$testKey' -ErrorAction SilentlyContinue).E -eq 1" }) }
+$cat.ById['Test.Exec'] = $execItem
+Test-Case 'snapshots hold no Exec code, and code planted in a snapshot is never run' {
+    New-Item $testKey -Force | Out-Null
+    Set-ItemProperty $testKey -Name E -Value 5 -Type DWord
+    $r = Invoke-WinWardenApply -Id 'Test.Exec' -NoRestorePoint
+    $snapFile = Join-Path (Get-WinWardenSession -Id $r.SessionId).Dir 'snapshot.json'
+    $raw = [IO.File]::ReadAllText($snapFile)
+    Assert-True ($raw -notmatch 'Set-ItemProperty|Remove-ItemProperty') 'code stored in snapshot.json'
+    $snap = @(Read-WinWardenJson -Path $snapFile)
+    Assert-Equal 5 $snap[0].State.Captured 'captured previous value'
+    # Plant code the way an attacker would, then undo: only the catalog's Revert may run.
+    $snap[0].Action | Add-Member -NotePropertyName Revert -NotePropertyValue "Set-ItemProperty -Path '$testKey' -Name Planted -Value 1" -Force
+    Save-WinWardenJson -InputObject $snap -Path $snapFile -Depth 15
+    Undo-WinWardenSession -SessionId $r.SessionId | Out-Null
+    Assert-True ($null -eq (Get-ItemProperty $testKey).Planted) 'code from the snapshot was executed'
+    Assert-Equal 5 ((Get-ItemProperty $testKey).E) 'previous value (Capture) not restored'
+}
+Test-Case 'a failed Exec step is not reverted on undo' {
+    $bad = [pscustomobject]@{ Id = 'Test.ExecFail'; Title = 'x'; Description = 'x'; Kind = 'Tweak'; Risk = 'Safe'; Category = 'Test'; Group = 'G'; Supported = $true; Reversible = $true
+        Actions = @([pscustomobject]@{ Type = 'Exec'; Apply = 'throw "boom"'; Revert = "Set-ItemProperty -Path '$testKey' -Name RevertRan -Value 1"; Test = '$false' }) }
+    $cat.ById['Test.ExecFail'] = $bad
+    $r = Invoke-WinWardenApply -Id 'Test.ExecFail' -NoRestorePoint
+    Assert-True (@((Get-WinWardenSession -Id $r.SessionId).Snapshot)[0].Failed) 'failed step not marked'
+    Undo-WinWardenSession -SessionId $r.SessionId | Out-Null
+    Assert-True ($null -eq (Get-ItemProperty $testKey).RevertRan) 'Revert ran for a change that never happened'
+}
+Test-Case 'Exec with an unknown previous state is left alone (not reverted)' {
+    $unk = [pscustomobject]@{ Type = 'Exec'; Apply = '1'; Revert = "Set-ItemProperty -Path '$testKey' -Name Guess -Value 1"; Test = 'throw "cannot read"' }
+    $res = @(Restore-WinWardenExecState -Action $unk -State ([pscustomobject]@{ Applied = $null }))
+    Assert-True ($res -contains 'NotReverted') 'not reported as NotReverted'
+    Assert-True ($null -eq (Get-ItemProperty $testKey).Guess) 'Revert ran on a guess'
+}
+Test-Case 'ad-hoc changes cannot carry code' {
+    $threw = $false
+    try { Invoke-WinWardenAdhoc -Id 'Custom.Code' -Title 'x' -Actions @([pscustomobject]@{ Type = 'Exec'; Apply = '1'; Revert = '1' }) } catch { $threw = $true }
+    Assert-True $threw 'Exec accepted in an ad-hoc change'
+}
+Test-Case 'undoing an older session that newer ones touched needs -Force' {
+    Set-ItemProperty $testKey -Name K -Value 1 -Type DWord
+    $a = [pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'K'; Value = 2 }
+    $old = Invoke-WinWardenAdhoc -Id 'Custom.K1' -Title 'k1' -Actions @($a)
+    Start-Sleep -Milliseconds 20
+    $new = Invoke-WinWardenAdhoc -Id 'Custom.K2' -Title 'k2' -Actions @([pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'K'; Value = 3 })
+    Assert-Equal $new.SessionId (@(Get-WinWardenUndoConflicts -SessionId $old.SessionId)[0].SessionId) 'conflict not found'
+    $threw = $false; try { Undo-WinWardenSession -SessionId $old.SessionId | Out-Null } catch { $threw = $true }
+    Assert-True $threw 'older session undone over a newer one without -Force'
+    Assert-Equal 3 ((Get-ItemProperty $testKey).K) 'value changed by the refused undo'
+    Undo-WinWardenAll | Out-Null
+    Assert-Equal 1 ((Get-ItemProperty $testKey).K) 'undo all (newest first) did not restore the original'
+}
+Test-Case 'failed items are not counted as active (drift / re-apply)' {
+    $r = Invoke-WinWardenApply -Id 'Test.ExecFail' -NoRestorePoint
+    Assert-True ('Test.ExecFail' -notin @(Get-WinWardenActiveItems)) 'failed item reported active'
+}
+Test-Case 'session ids cannot point outside the sessions folder' {
+    $threw = $false; try { Get-WinWardenSession -Id '..\..\Windows' | Out-Null } catch { $threw = $true }
+    Assert-True $threw 'path accepted as a session id'
+}
+
+Test-Case 'shredder resolves relative paths like PowerShell does (not the process folder)' {
+    $old = [Environment]::CurrentDirectory
+    Push-Location $env:SystemRoot
+    try {
+        [Environment]::CurrentDirectory = $env:TEMP
+        Assert-True (-not (Test-WinWardenShredAllowed -Path 'System32')) 'relative System32 allowed'
+        Assert-Equal (Join-Path $env:SystemRoot 'System32') (Resolve-WinWardenShredPath -Path 'System32') 'resolved path'
+    } finally { Pop-Location; [Environment]::CurrentDirectory = $old }
+}
+Test-Case 'shredder refuses shared folders, other profiles and links' {
+    $users = Split-Path -Parent $env:USERPROFILE
+    foreach ($p in (Join-Path $users 'Public'), (Join-Path $users 'Public\Documents\x.txt'), (Join-Path $users 'Default'), (Join-Path $env:ProgramData 'Microsoft\Crypto'), (Join-Path $env:USERPROFILE 'Documents'), 'HKLM:\SOFTWARE') {
+        Assert-True (-not (Test-WinWardenShredAllowed -Path $p)) "allowed: $p"
+    }
+    $j = Join-Path $env:WinWarden_DATA 'junction'
+    New-Item -ItemType Junction -Path $j -Target $env:SystemRoot | Out-Null
+    try {
+        Assert-True (-not (Test-WinWardenShredAllowed -Path $j)) 'junction allowed'
+        Assert-True (-not (Test-WinWardenShredAllowed -Path (Join-Path $j 'System32\x.dll'))) 'path through a junction allowed'
+    } finally { [IO.Directory]::Delete($j, $false) }
+}
+Test-Case 'shredding a folder never follows a junction inside it' {
+    $d = Join-Path $env:WinWarden_DATA 'shred-dir'; $victim = Join-Path $env:WinWarden_DATA 'victim'
+    New-Item -ItemType Directory -Path $d, $victim -Force | Out-Null
+    Set-Content (Join-Path $victim 'keep.txt') 'keep'; Set-Content (Join-Path $d 'a.txt') 'secret'
+    New-Item -ItemType Junction -Path (Join-Path $d 'link') -Target $victim | Out-Null
+    $r = Remove-WinWardenSecureFile -Path $d
+    Assert-Equal 1 $r.Shredded 'files shredded'
+    Assert-True (-not (Test-Path $d)) 'folder left behind'
+    Assert-True (Test-Path (Join-Path $victim 'keep.txt')) 'file behind the junction was destroyed'
+}
+Test-Case "cleaner targets work with an apostrophe in the profile path" {
+    $u = [pscustomobject]@{ Local = "C:\Users\O'Brien\AppData\Local"; Roaming = "C:\Users\O'Brien\AppData\Roaming"; Hkcu = 'HKCU:' }
+    $t = @(Get-WinWardenCleanTargets -User $u)
+    Assert-True ($t.Count -ge 20) 'targets missing'
+    $jl = @(Get-WinWardenTargetPaths -Target ($t | Where-Object Id -eq 'Win.JumpLists'))
+    Assert-Equal "C:\Users\O'Brien\AppData\Roaming\Microsoft\Windows\Recent\AutomaticDestinations" $jl[0] 'path'
+}
+Test-Case 'a damaged settings.json is kept aside, not overwritten' {
+    $f = Join-Path (Get-WinWardenDataPath) 'settings.json'
+    [IO.File]::WriteAllText($f, '{ "LockdownAllow": [ "C:\\a.exe" ')
+    Set-WinWardenSetting -Name 'X' -Value 1
+    $kept = @(Get-ChildItem (Get-WinWardenDataPath) -Filter 'settings.corrupt-*.json')
+    Assert-True ($kept.Count -ge 1) 'damaged file was not kept'
+    Assert-True ([IO.File]::ReadAllText($kept[0].FullName) -match 'LockdownAllow') 'kept file content'
+    Remove-Item $f, $kept.FullName -Force
+}
+Test-Case 'gpt.ini keeps the extensions and lines of other tools' {
+    $script:WinWardenGptIniPath = Join-Path $env:WinWarden_DATA 'gpt.ini'
+    try {
+        Set-Content $script:WinWardenGptIniPath @('[General]', 'displayName=Local', 'gPCMachineExtensionNames=[{827D319E-6EAC-11D2-A4EA-00C04F79F83A}{803E14A0-B4FB-11D0-A0D0-00A0C90F574B}]', 'Version=65537') -Encoding ASCII
+        Update-WinWardenGptIni -Machine $true -User $false
+        $t = Get-Content $script:WinWardenGptIniPath
+        Assert-True ($t -contains 'displayName=Local') 'other line dropped'
+        $m = ($t | Where-Object { $_ -like 'gPCMachineExtensionNames=*' })
+        Assert-Equal 'gPCMachineExtensionNames=[{35378EAC-683F-11D2-A89A-00C04FBBCFA2}{D02B1F72-3407-48AE-BA88-E8213C6761F1}][{827D319E-6EAC-11D2-A4EA-00C04F79F83A}{803E14A0-B4FB-11D0-A0D0-00A0C90F574B}]' $m 'merged list'
+        Assert-True ($t -contains 'Version=65538') 'machine version not bumped'
+    } finally { $script:WinWardenGptIniPath = $null }
+}
+Test-Case 'versions with a pre-release suffix compare' {
+    Assert-Equal -1 (Compare-WinWardenVersion -A '1.1.1' -B 'v1.2.0-beta.1') 'pre-release newer'
+    Assert-Equal 0 (Compare-WinWardenVersion -A 'v1.2.0-rc1' -B '1.2.0') 'suffix ignored'
+}
+Test-Case 'update hash list matches exact file names, and the launcher is verified too' {
+    $d = Join-Path $env:WinWarden_DATA 'upd2'; New-Item -ItemType Directory $d -Force | Out-Null
+    $ps1 = Join-Path $d 'WinWarden.ps1'; $cmd = Join-Path $d 'WinWarden.cmd'
+    Set-Content $ps1 "`$script:WinWardenCatalogHashExpected = 'X'"; Set-Content $cmd '@echo off'
+    $h = (Get-FileHash $ps1 -Algorithm SHA256).Hash
+    Set-Content (Join-Path $d 'SHA256SUMS.txt') @("$h  WinWarden.ps1.bak", "$('0' * 64)  WinWarden.ps1")
+    $threw = $false; try { Test-WinWardenUpdatePackage -Folder $d } catch { $threw = $true }
+    Assert-True $threw 'hash of WinWarden.ps1.bak accepted for WinWarden.ps1'
+    Set-Content (Join-Path $d 'SHA256SUMS.txt') @("$h  WinWarden.ps1", "$('0' * 64)  WinWarden.cmd")
+    $threw = $false; try { Test-WinWardenUpdatePackage -Folder $d } catch { $threw = $_.Exception.Message -match 'WinWarden.cmd' }
+    Assert-True $threw 'tampered WinWarden.cmd accepted'
+}
+Test-Case 'list arguments survive commas in paths and the elevated relaunch' {
+    Assert-Equal 'a|b' ((Split-WinWardenListArg -Values 'a|b') -join '|') 'pipe list'
+    Assert-Equal 'x|y' ((Split-WinWardenListArg -Values 'x,y') -join '|') 'comma list'
+    $f = Join-Path $env:WinWarden_DATA 'a,b.txt'; Set-Content $f 'x'
+    Assert-Equal $f ((Split-WinWardenListArg -Values $f -Paths) -join '|') 'existing path split at its comma'
+}
+Test-Case 'suspicious-command check uses whole words' {
+    Assert-True ('"C:\Program Files\Internet Explorer\iexplore.exe"' -notmatch $script:WinWardenSuspiciousCommand) 'iexplore flagged'
+    Assert-True ('powershell -enc AAAA' -match $script:WinWardenSuspiciousCommand) '-enc not flagged'
+    Assert-True ('powershell -c "iex (irm x)"' -match $script:WinWardenSuspiciousCommand) 'iex not flagged'
+}
+Test-Case 'hosts blocklist: block-only lines, protected hosts kept, no duplicates' {
+    $lines = @('127.0.0.1 localhost', '1.2.3.4 evil-redirect.test', '0.0.0.0 ads.test', '0.0.0.0 ads.test', '0.0.0.0 download.windowsupdate.com', '0.0.0.0 mine.test')
+    $lines += 1..150 | ForEach-Object { "0.0.0.0 t$_.test" }
+    $r = Get-WinWardenHostsBlocklist -CurrentText "127.0.0.1 mine.test`r`n" -Content ($lines -join "`n")
+    Assert-True ($r.Text -notmatch 'evil-redirect') 'redirect line taken over'
+    Assert-True ($r.Text -notmatch '0\.0\.0\.0 download\.windowsupdate\.com') 'Windows Update blocked'
+    Assert-Equal 1 ([regex]::Matches($r.Text, '0\.0\.0\.0 ads\.test').Count) 'duplicate kept'
+    Assert-True ($r.Text -notmatch '0\.0\.0\.0 mine\.test') "user's own entry overridden"
+    Assert-Equal 1 $r.Protected 'protected count'
+}
+Test-Case 'Wi-Fi profile list never fails (XML export, any language)' { $null = @(Get-WinWardenWifiProfiles) }
+Test-Case 'items that would disrupt a managed PC are skipped there' {
+    $saved = $script:WinWardenEnvironment
+    try {
+        $script:WinWardenEnvironment = [pscustomobject]@{ PartOfDomain = $true; Domain = 'corp.test'; EntraJoined = $false; MdmEnrolled = $false; Managed = $true; Reason = 'domain corp.test' }
+        foreach ($id in 'Net.Dns.Quad9', 'Net.Dns.Cloudflare', 'Security.RemoteAssistance') { Assert-True ($null -ne (Test-WinWardenBuildSupported -Item $cat.ById[$id])) "$id offered on a domain PC" }
+        $script:WinWardenEnvironment = [pscustomobject]@{ PartOfDomain = $false; EntraJoined = $false; MdmEnrolled = $false; Managed = $false; Reason = '' }
+        Assert-True ($null -eq (Test-WinWardenBuildSupported -Item $cat.ById['Net.Dns.Quad9'])) 'DNS refused on a personal PC'
+    } finally { $script:WinWardenEnvironment = $saved }
+}
+Test-Case 'the security audit never proposes switching Remote Desktop off' {
+    $rdp = (Get-WinWardenSecurityChecks | Where-Object { $_.Id -eq 'RDP' })
+    Assert-Equal 'Security.RdpNla' $rdp.Fix 'RDP fix'
+    Assert-True (-not $cat.ById['Security.RemoteAssistance'].Recommended) 'Remote Assistance removal still recommended'
+}
+Test-Case 'firewall rule preview shows the real action' { Assert-Equal 'present (allow)' (Get-WinWardenFirewallRuleDescription -Action ([pscustomobject]@{ Name = 'x'; Action = 'Allow' })).New 'allow rule' }
+Test-Case 'test data folder is used and not locked down' {
+    Assert-Equal $env:WinWarden_DATA (Get-WinWardenDataRoot) 'data root'
+    Assert-True (Test-WinWardenSessionTrusted -Dir $env:WinWarden_DATA) 'test sessions rejected'
+}
+Test-Case 'a folder that inherits permissions is not considered locked' { Assert-True (-not (Test-WinWardenFolderLocked -Path $env:WinWarden_DATA)) 'temp folder reported locked' }
+
 if (-not $SkipBuild) {
     Write-Host "`nBuild" -ForegroundColor Cyan
     $dist = Join-Path $env:WinWarden_DATA 'dist'

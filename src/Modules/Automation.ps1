@@ -6,21 +6,21 @@
     %ProgramData%\WinWarden\bin, which is restricted to Administrators and SYSTEM.
 #>
 
-function Protect-WinWardenFolder {
-    <# Removes inherited permissions: only Administrators and SYSTEM may read/write. #>
-    param([Parameter(Mandatory)][string]$Path)
-    & icacls.exe $Path /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' 2>&1 | Out-Null
-}
-
 function Get-WinWardenBinPath {
+    <# Scripts that scheduled tasks run elevated. Re-locked whenever it is not (Protect-WinWardenFolder: Core\Common.ps1). #>
     $bin = Join-Path (Get-WinWardenDataPath) 'bin'
-    if (-not (Test-Path -LiteralPath $bin)) { New-Item -ItemType Directory -Path $bin -Force | Out-Null; Protect-WinWardenFolder -Path $bin }
+    if (-not (Test-Path -LiteralPath $bin)) { New-Item -ItemType Directory -Path $bin -Force | Out-Null }
+    if ((Test-WinWardenAdmin) -and -not (Test-WinWardenFolderLocked -Path $bin)) { Protect-WinWardenFolder -Path $bin }
     return $bin
 }
 
 function Install-WinWardenBin {
     <# Copies WinWarden itself to the bin folder so scheduled tasks keep working if the download folder is deleted. #>
     $bin = Get-WinWardenBinPath
+    # Delete first: overwriting a file keeps its owner, and with it that owner's rights to the file.
+    foreach ($old in Get-ChildItem -LiteralPath $bin -Force -ErrorAction SilentlyContinue) {
+        if (-not (Test-WinWardenTrustedItem -Path $old.FullName)) { Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+    }
     if ($script:WinWardenCompiledPath -and (Test-Path -LiteralPath $script:WinWardenCompiledPath)) {
         Copy-Item -LiteralPath $script:WinWardenCompiledPath -Destination (Join-Path $bin 'WinWarden.ps1') -Force
     } else {
@@ -62,11 +62,19 @@ foreach ($dir in @($env:TEMP, (Join-Path $env:SystemRoot 'Temp'))) {
 
 #region Re-apply after Windows upgrades ---------------------------------------------------------
 function Get-WinWardenActiveItems {
-    <# Tweak ids applied in any Apply session and not undone since (newest state wins). #>
+    <#
+        Tweak ids applied successfully in an Apply session and not undone since (newest state wins).
+        Items that failed, or never ran because the session was cancelled, are not active: drift checks and
+        re-apply after upgrades must not apply something the user stopped or that did not work.
+    #>
     $active = New-Object System.Collections.Generic.HashSet[string]
-    foreach ($s in (Get-WinWardenSessions | Sort-Object Created)) {
+    foreach ($s in (Get-WinWardenSessions | Sort-Object { [datetime]$_.Created })) {
         if ($s.Mode -eq 'Apply' -and $s.Status -ne 'RolledBack') {
-            foreach ($i in @($s.Items)) { if ($i -notin @($s.UndoneItems)) { [void]$active.Add($i) } else { [void]$active.Remove($i) } }
+            $done = if ($s.Summary -and $null -ne $s.Summary.Results) { @(@($s.Summary.Results) | Where-Object { $_.Result -eq 'OK' } | ForEach-Object { $_.Id }) } else { @() }
+            foreach ($i in @($s.Items)) {
+                if ($i -in @($s.UndoneItems)) { [void]$active.Remove($i) }
+                elseif ($i -in $done) { [void]$active.Add($i) }
+            }
         }
         if ($s.Mode -eq 'Revert') { foreach ($i in @($s.Items)) { [void]$active.Remove($i) } }
     }
@@ -179,8 +187,9 @@ function Unregister-WinWardenMonitorTask {
 
 #region Network helpers -------------------------------------------------------------------------
 function Get-WinWardenCurrentSsid {
-    $line = (netsh.exe wlan show interfaces) | Where-Object { $_ -match '^\s+SSID\s+:\s+(.+)$' } | Select-Object -First 1
-    if ($line -match '^\s+SSID\s+:\s+(.+)$') { return $Matches[1].Trim() }
+    <# Name of the Wi-Fi profile in use (not the SSID: netsh commands take the profile name, which can differ). #>
+    $c = Get-WinWardenWlanConnection
+    if ($c) { return $c.Profile }
     return $null
 }
 
@@ -212,6 +221,9 @@ function Backup-WinWardenNetworkConfig {
     & netsh.exe wlan export profile key=clear folder="$wifi" 2>&1 | Out-Null
     & netsh.exe advfirewall export (Join-Path $dir 'firewall.wfw') 2>&1 | Out-Null
     Write-WinWardenLog -Component 'Backup' -Level OK -Message "Network configuration backed up to $dir"
+    # Keep the 5 newest backups: older ones hold Wi-Fi keys that are no longer needed.
+    Get-ChildItem (Split-Path $dir -Parent) -Directory -Filter 'Network-*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending |
+        Select-Object -Skip 5 | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
     return $dir
 }
 #endregion
@@ -242,4 +254,103 @@ function Register-WinWardenDriftTask {
 }
 
 function Unregister-WinWardenDriftTask { Unregister-ScheduledTask -TaskPath '\WinWarden\' -TaskName 'Drift Guard' -Confirm:$false -ErrorAction SilentlyContinue }
+#endregion
+
+#region State helpers for catalog Exec items (Capture -> Revert puts back the previous value) -----------
+function Get-WinWardenWlanConnection {
+    <# Profile name and cost of the current Wi-Fi connection (WinRT: same in every Windows language), or $null. #>
+    try {
+        [void][Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType = WindowsRuntime]
+        $p = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()
+        if ($p -and $p.IsWlanConnectionProfile) { return [pscustomobject]@{ Profile = [string]$p.ProfileName; Cost = [string]$p.GetConnectionCost().NetworkCostType } }
+        if ($p) { return $null }
+    } catch { }
+    # PowerShell 7 has no WinRT projection: fall back to netsh (labels are English-only there).
+    $ssid = $null; $cost = $null
+    foreach ($l in (netsh.exe wlan show interfaces)) { if ($l -match '^\s+Profile\s+:\s+(.+)$') { $ssid = $Matches[1].Trim() } }
+    if (-not $ssid) { foreach ($l in (netsh.exe wlan show interfaces)) { if ($l -match '^\s+SSID\s+:\s+(.+)$') { $ssid = $Matches[1].Trim(); break } } }
+    if (-not $ssid) { return $null }
+    foreach ($l in (netsh.exe wlan show profile name="$ssid")) { if ($l -match '^\s+Cost\s+:\s+(\w+)') { $cost = $Matches[1] } }
+    return [pscustomobject]@{ Profile = $ssid; Cost = $cost }
+}
+
+function Set-WinWardenWlanCost {
+    param([Parameter(Mandatory)][ValidateSet('Default', 'Unrestricted', 'Fixed', 'Variable')][string]$Cost)
+    $c = Get-WinWardenWlanConnection
+    if (-not $c) { throw 'Not connected to Wi-Fi.' }
+    $out = & netsh.exe wlan set profileparameter name="$($c.Profile)" cost=$Cost 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "netsh could not change the Wi-Fi profile '$($c.Profile)': $out" }
+}
+
+function Get-WinWardenFirewallProfileValues {
+    <# @{ Domain = ...; Private = ...; Public = ... } for one Get-NetFirewallProfile property. #>
+    param([Parameter(Mandatory)][string]$Property)
+    $h = [ordered]@{}
+    foreach ($p in Get-NetFirewallProfile -ErrorAction Stop) { $h[[string]$p.Name] = [string]$p.$Property }
+    return [pscustomobject]$h
+}
+
+function Set-WinWardenFirewallProfileValues {
+    <# Puts back values captured by Get-WinWardenFirewallProfileValues; profiles missing from -Previous get -Default. #>
+    param([Parameter(Mandatory)][string]$Property, $Previous, [Parameter(Mandatory)][string]$Default)
+    foreach ($name in 'Domain', 'Private', 'Public') {
+        $v = if ($Previous -and $Previous.$name) { [string]$Previous.$name } else { $Default }
+        $arg = @{ Name = $name; ErrorAction = 'Stop' }; $arg[$Property] = $v
+        Set-NetFirewallProfile @arg
+    }
+}
+
+function Get-WinWardenNetbiosOptions {
+    <# NetbiosOptions per network interface (missing value = 0, "use DHCP setting"). #>
+    $h = [ordered]@{}
+    foreach ($k in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces' -ErrorAction Stop) {
+        $v = (Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue).NetbiosOptions
+        $h[$k.PSChildName] = if ($null -eq $v) { 0 } else { [int]$v }
+    }
+    return [pscustomobject]$h
+}
+
+function Restore-WinWardenNetbiosOptions {
+    param($Previous)
+    foreach ($k in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces' -ErrorAction Stop) {
+        $v = if ($Previous -and $null -ne $Previous.($k.PSChildName)) { [int]$Previous.($k.PSChildName) } else { 0 }
+        Set-ItemProperty -LiteralPath $k.PSPath -Name NetbiosOptions -Value $v -Type DWord
+    }
+}
+
+$script:WinWardenGuidPattern = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+function Get-WinWardenActivePowerScheme { return [regex]::Match(((powercfg.exe /getactivescheme) -join ' '), $script:WinWardenGuidPattern).Value.ToLowerInvariant() }
+
+function Enable-WinWardenUltimatePlan {
+    <# Creates the Ultimate Performance plan once (its GUID is remembered) and activates it. #>
+    $key = 'HKLM:\SOFTWARE\WinWarden'
+    $g = (Get-ItemProperty $key -ErrorAction SilentlyContinue).UltimatePlan
+    if (-not $g -or -not ((powercfg.exe /list) -match [regex]::Escape($g))) {
+        $o = powercfg.exe /duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61
+        $g = [regex]::Match(($o -join ' '), $script:WinWardenGuidPattern).Value
+        if (-not $g) { throw 'Could not create the power plan.' }
+        New-Item -Path $key -Force | Out-Null
+        Set-ItemProperty -Path $key -Name UltimatePlan -Value $g
+    }
+    powercfg.exe /setactive $g
+}
+
+function Test-WinWardenUltimatePlan {
+    $g = (Get-ItemProperty 'HKLM:\SOFTWARE\WinWarden' -ErrorAction SilentlyContinue).UltimatePlan
+    if (-not $g) { return $false }
+    return ((Get-WinWardenActivePowerScheme) -eq $g.ToLowerInvariant())
+}
+
+function Disable-WinWardenUltimatePlan {
+    <# Re-activates the previous plan (Balanced when unknown) and deletes the plan WinWarden created. #>
+    param([string]$Previous)
+    $key = 'HKLM:\SOFTWARE\WinWarden'
+    $g = (Get-ItemProperty $key -ErrorAction SilentlyContinue).UltimatePlan
+    $target = if ($Previous -and $Previous -match "^$script:WinWardenGuidPattern$" -and $Previous -ne $g -and ((powercfg.exe /list) -match [regex]::Escape($Previous))) { $Previous } else { '381b4222-f694-41f0-9685-ff5bb260df2e' }
+    powercfg.exe /setactive $target
+    if ($g) {
+        powercfg.exe /delete $g | Out-Null
+        Remove-ItemProperty -Path $key -Name UltimatePlan -ErrorAction SilentlyContinue
+    }
+}
 #endregion

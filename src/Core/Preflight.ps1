@@ -44,14 +44,18 @@ function Invoke-WinWardenPreflight {
         else { Add-Check 'Disk space' 'Pass' "$free GB free on $env:SystemDrive." }
     } catch { Add-Check 'Disk space' 'Warn' 'Could not read free space.' }
 
-    # System Protection (restore points)
-    try {
-        $sr = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore' -ErrorAction Stop
-        $disabledByPolicy = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore' -ErrorAction SilentlyContinue).DisableSR -eq 1
-        if ($disabledByPolicy) { Add-Check 'System Protection' 'Warn' 'System Restore is disabled by policy - no restore point will be created.' }
-        elseif ($sr.RPSessionInterval -eq 0) { Add-Check 'System Protection' 'Warn' 'System Protection looks off; WinWarden will try to enable it for the system drive.' }
-        else { Add-Check 'System Protection' 'Pass' 'Enabled.' }
-    } catch { Add-Check 'System Protection' 'Warn' 'State unknown.' }
+    # System Protection (restore points) for the system drive.
+    $disabledByPolicy = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore' -ErrorAction SilentlyContinue).DisableSR -eq 1
+    $sp = Test-WinWardenSystemProtection
+    if ($disabledByPolicy) { Add-Check 'System Protection' 'Warn' 'System Restore is disabled by policy - no restore point will be created.' }
+    elseif ($sp -eq $true) { Add-Check 'System Protection' 'Pass' "Enabled for $env:SystemDrive." }
+    elseif ($sp -eq $false) { Add-Check 'System Protection' 'Warn' "System Protection is off for $env:SystemDrive; WinWarden will try to enable it." }
+    else { Add-Check 'System Protection' 'Warn' 'State unknown.' }
+
+    # Managed PC (domain / Entra ID / MDM): some items are skipped automatically.
+    $envInfo = Get-WinWardenEnvironment
+    if ($envInfo.Managed) { Add-Check 'Managed PC' 'Warn' "Managed by an organisation ($($envInfo.Reason)). DNS changes and Remote Assistance removal are skipped; check other changes with your IT team." }
+    else { Add-Check 'Managed PC' 'Pass' 'Not joined to a domain, Entra ID or MDM.' }
 
     # Modified Windows images / other aggressive tweakers (informational: we still work, but warn)
     $markers = @{
@@ -66,8 +70,8 @@ function Invoke-WinWardenPreflight {
     # Catalog integrity (compiled build only: the expected hash is stamped by Build.ps1)
     if ($script:WinWardenCatalogHashExpected) {
         $actual = Get-WinWardenCatalogHash
-        if ($actual -eq $script:WinWardenCatalogHashExpected) { Add-Check 'Catalog integrity' 'Pass' 'Catalog hash verified.' }
-        else { Add-Check 'Catalog integrity' 'Fail' 'Catalog hash mismatch - the embedded catalog was modified.' }
+        if ($actual -eq $script:WinWardenCatalogHashExpected) { Add-Check 'Catalog integrity' 'Pass' 'Embedded catalog matches the build (consistency check).' }
+        else { Add-Check 'Catalog integrity' 'Fail' 'The embedded catalog does not match the build - the file is damaged or was edited. Download it again.' }
     } else { Add-Check 'Catalog integrity' 'Pass' 'Development mode (source catalog).' }
 
     foreach ($c in $r) {
@@ -78,3 +82,24 @@ function Invoke-WinWardenPreflight {
 }
 
 function Test-WinWardenPreflightPassed { param($Results) return (@($Results | Where-Object { $_.Level -eq 'Fail' }).Count -eq 0) }
+
+function Test-WinWardenSystemProtection {
+    <#
+        $true / $false: whether System Protection is on for the system drive; $null when unknown.
+        The volume list lives under SPP\Clients in the value named after the System Restore client GUID:
+        each entry is '<volume GUID path>:<...>'; the system volume's GUID path comes from Win32_Volume.
+    #>
+    try {
+        $vol = Get-CimInstance Win32_Volume -Filter "DriveLetter='$env:SystemDrive'" -ErrorAction Stop | Select-Object -First 1
+        $clients = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SPP\Clients' -ErrorAction Stop
+        $list = @($clients.'{09F7EDC5-294E-4180-AF6A-FB0E6A0E9513}')
+        if (-not $vol -or -not $vol.DeviceID) { return $null }
+        $id = [regex]::Match($vol.DeviceID, '\{[0-9a-fA-F-]{36}\}').Value
+        if (-not $id) { return $null }
+        return [bool](@($list | Where-Object { $_ -and $_ -like "*$id*" }).Count)
+    } catch {
+        # No SPP\Clients value at all means protection was never turned on for any drive.
+        if ($_.Exception -is [System.Management.Automation.PSArgumentException] -or $_.CategoryInfo.Category -eq 'ObjectNotFound') { return $false }
+        return $null
+    }
+}

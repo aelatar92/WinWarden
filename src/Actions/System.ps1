@@ -36,9 +36,12 @@ function Set-WinWardenServiceStartup {
     }
     # Fallback (and Boot/System types): write the registry directly. Protected services may still refuse.
     $key = "HKLM:\SYSTEM\CurrentControlSet\Services\$Name"
-    $start = switch ($StartupType) { 'Boot' { 0 } 'System' { 1 } 'Automatic' { 2 } 'AutomaticDelayed' { 2 } 'Manual' { 3 } 'Disabled' { 4 } }
+    $start = switch ($StartupType) { 'Boot' { 0 } 'System' { 1 } 'Automatic' { 2 } 'AutomaticDelayed' { 2 } 'Manual' { 3 } 'Disabled' { 4 } default { $null } }
+    if ($null -eq $start) { throw "Service $Name : unknown startup type '$StartupType' - left unchanged." }
     Set-ItemProperty -LiteralPath $key -Name Start -Value $start -Type DWord -ErrorAction Stop
+    # DelayedAutostart only means something for Automatic; clear it otherwise so a restored type is exact.
     if ($StartupType -eq 'AutomaticDelayed') { Set-ItemProperty -LiteralPath $key -Name DelayedAutostart -Value 1 -Type DWord }
+    else { Remove-ItemProperty -LiteralPath $key -Name DelayedAutostart -ErrorAction SilentlyContinue }
 }
 
 function Invoke-WinWardenServiceApply {
@@ -139,5 +142,10 @@ function Restore-WinWardenFeatureState {
     }
 }
 function Get-WinWardenFeatureDescription { param($Action) @{ Target = "Optional feature $($Action.FeatureName)"; New = $Action.State } }
-function Format-WinWardenFeatureState { param($State) if (-not $State -or -not $State.Exists) { '(not available)' } else { $State.State } }
+function Format-WinWardenFeatureState {
+    param($State)
+    if ($State -and $State.Unknown) { 'unknown (needs administrator)' }
+    elseif (-not $State -or -not $State.Exists) { '(not available)' }
+    else { $State.State }
+}
 #endregion

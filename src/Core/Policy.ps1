@@ -2,7 +2,8 @@
     Core/Policy.ps1 : mirrors WinWarden policy values into Local Group Policy (Registry.pol), so they are
     visible in gpedit.msc and are not left as "tattooed" values gpedit knows nothing about.
 
-    Only registry actions under ...\Policies\... are mirrored, for the machine and the current user.
+    Only machine-wide registry actions under HKLM\...\Policies\... are mirrored. Per-user (HKCU) policies are
+    not: the local User policy file would apply them to every account on the PC.
     A value that exists in the registry is written to Registry.pol; a value that no longer exists
     (after Undo/Revert) is removed from it ("Not configured").
 #>
@@ -35,24 +36,60 @@ function Get-WinWardenPolicyPath {
     return (Join-Path $env:SystemRoot "System32\GroupPolicy\$Scope\Registry.pol")
 }
 
+function Merge-WinWardenCseList {
+    <#
+        Adds one [{CSE}{tool}] pair to a gpt.ini extension list without dropping the others (security
+        settings, scripts, firewall... written by secpol, gpedit or LGPO). Group Policy expects the
+        CSE GUIDs, and the tool GUIDs inside each group, in ascending order.
+    #>
+    param([AllowEmptyString()][string]$Existing, [Parameter(Mandatory)][string]$Cse, [Parameter(Mandatory)][string]$Tool)
+    $map = [ordered]@{}
+    foreach ($g in [regex]::Matches([string]$Existing, '\[([^\[\]]*)\]')) {
+        $ids = @([regex]::Matches($g.Groups[1].Value, '\{[0-9A-Fa-f-]{36}\}') | ForEach-Object { $_.Value.ToUpperInvariant() })
+        if (-not $ids) { continue }
+        if (-not $map.Contains($ids[0])) { $map[$ids[0]] = New-Object System.Collections.Generic.List[string] }
+        foreach ($t in @($ids | Select-Object -Skip 1)) { if (-not $map[$ids[0]].Contains($t)) { $map[$ids[0]].Add($t) } }
+    }
+    $c = $Cse.ToUpperInvariant(); $t = $Tool.ToUpperInvariant()
+    if (-not $map.Contains($c)) { $map[$c] = New-Object System.Collections.Generic.List[string] }
+    if (-not $map[$c].Contains($t)) { $map[$c].Add($t) }
+    return (($map.Keys | Sort-Object | ForEach-Object { '[' + $_ + (($map[$_] | Sort-Object) -join '') + ']' }) -join '')
+}
+
 function Update-WinWardenGptIni {
-    <# Bumps the GPT version (low word = machine, high word = user) and registers the registry CSE. #>
+    <#
+        Bumps the GPT version (low word = machine, high word = user) and registers the registry CSE.
+        Every other line and extension already in gpt.ini is kept.
+    #>
     param([bool]$Machine, [bool]$User)
     $file = Join-Path $env:SystemRoot 'System32\GroupPolicy\gpt.ini'
-    $ver = 0
-    $lines = @()
-    if (Test-Path $file) { $lines = @(Get-Content $file); $v = $lines | Where-Object { $_ -match '^Version=(\d+)' } | Select-Object -First 1; if ($v -match '(\d+)$') { $ver = [int64]$Matches[1] } }
+    if ($script:WinWardenGptIniPath) { $file = $script:WinWardenGptIniPath }   # tests
+    $lines = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $file) { foreach ($l in Get-Content -LiteralPath $file) { $lines.Add($l) } }
+    if (-not ($lines | Where-Object { $_ -match '^\s*\[General\]\s*$' })) { $lines.Insert(0, '[General]') }
+    $get = { param($name) $lines | Where-Object { $_ -match "^\s*$name\s*=" } | Select-Object -First 1 }
+    $set = {
+        param($name, $value)
+        for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match "^\s*$name\s*=") { $lines[$i] = "$name=$value"; return } }
+        $at = 0; for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[General\]\s*$') { $at = $i + 1; break } }
+        $lines.Insert($at, "$name=$value")
+    }
+    $ver = 0L
+    $v = & $get 'Version'; if ($v -match '=\s*(\d+)') { $ver = [int64]$Matches[1] }
     $m = $ver -band 0xFFFF; $u = ($ver -shr 16) -band 0xFFFF
     if ($Machine) { $m = ($m + 1) -band 0xFFFF }
     if ($User) { $u = ($u + 1) -band 0xFFFF }
-    $new = ($u -shl 16) -bor $m
-    $out = @(
-        '[General]',
-        'gPCMachineExtensionNames=[{35378EAC-683F-11D2-A89A-00C04FBBCFA2}{D02B1F72-3407-48AE-BA88-E8213C6761F1}]',
-        'gPCUserExtensionNames=[{35378EAC-683F-11D2-A89A-00C04FBBCFA2}{D02B1F73-3407-48AE-BA88-E8213C6761F1}]',
-        "Version=$new"
-    )
-    Set-Content -LiteralPath $file -Value $out -Encoding ASCII
+    & $set 'Version' (($u -shl 16) -bor $m)
+    $cse = '{35378EAC-683F-11D2-A89A-00C04FBBCFA2}'
+    if ($Machine) {
+        $old = [string](& $get 'gPCMachineExtensionNames'); $old = if ($old -match '=(.*)$') { $Matches[1] } else { '' }
+        & $set 'gPCMachineExtensionNames' (Merge-WinWardenCseList -Existing $old -Cse $cse -Tool '{D02B1F72-3407-48AE-BA88-E8213C6761F1}')
+    }
+    if ($User) {
+        $old = [string](& $get 'gPCUserExtensionNames'); $old = if ($old -match '=(.*)$') { $Matches[1] } else { '' }
+        & $set 'gPCUserExtensionNames' (Merge-WinWardenCseList -Existing $old -Cse $cse -Tool '{D02B1F73-3407-48AE-BA88-E8213C6761F1}')
+    }
+    Set-Content -LiteralPath $file -Value $lines.ToArray() -Encoding ASCII
 }
 
 function Sync-WinWardenPolicyFiles {
@@ -77,9 +114,13 @@ function Sync-WinWardenPolicyFiles {
             $scope = if ($a.Path -like 'HKLM:*') { 'Machine' } else { 'User' }
             $key = ($a.Path -replace '^(HKLM|HKCU):\\', '').TrimEnd('\')
             $list = $files[$scope].List
+            $before = $list.Count
             for ($i = $list.Count - 1; $i -ge 0; $i--) {
                 if ($list[$i].Key -eq $key -and ($list[$i].ValueName -eq $a.Name -or $list[$i].ValueName -eq "**del.$($a.Name)")) { $list.RemoveAt($i) }
             }
+            # The local User policy file applies to EVERY account on the PC, so per-user values are never
+            # added to it (they stay in this user's registry only). Entries older versions put there are removed.
+            if ($scope -eq 'User') { if ($list.Count -ne $before) { $files[$scope].Changed = $true }; continue }
             $state = Get-WinWardenRegistryState -Action $a
             if ($state.ValueExists -and $script:WinWardenPolTypes.ContainsKey($state.Kind)) {
                 $pe = New-Object WinWarden.PolEntry

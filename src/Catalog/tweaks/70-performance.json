@@ -33,12 +33,13 @@
     {
       "Id": "Perf.UltimatePlan", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "Startup & Power", "Requires": ["Desktop"],
       "Title": "Ultimate Performance power plan",
-      "Description": "Adds and activates the hidden Ultimate Performance plan (no CPU power saving). Hidden automatically on laptops.",
+      "Description": "Adds and activates the hidden Ultimate Performance plan (no CPU power saving). Undo re-activates the plan you used before and deletes the added one. Hidden automatically on laptops.",
       "Warnings": ["Higher power draw and heat at idle."],
       "Actions": [ { "Type": "Exec", "Label": "powercfg Ultimate Performance",
-        "Apply": "$o = powercfg.exe /duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61; $g = [regex]::Match(($o -join ' '), '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}').Value; if (-not $g) { throw 'Could not create the power plan.' }; powercfg.exe /setactive $g",
-        "Revert": "powercfg.exe /setactive 381b4222-f694-41f0-9685-ff5bb260df2e",
-        "Test": "(powercfg.exe /getactivescheme) -notmatch '381b4222-f694-41f0-9685-ff5bb260df2e|a1841308-3541-4fab-bc81-f71556f20b4a|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'" } ]
+        "Apply": "Enable-WinWardenUltimatePlan",
+        "Capture": "Get-WinWardenActivePowerScheme",
+        "Revert": "Disable-WinWardenUltimatePlan -Previous $Captured",
+        "Test": "Test-WinWardenUltimatePlan" } ]
     },
     {
       "Id": "Perf.GameDVR", "Kind": "Tweak", "Risk": "Safe", "Recommended": false, "Group": "Gaming",

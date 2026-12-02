@@ -14,7 +14,11 @@ $script:WinWardenActionTypes = @('Registry', 'Service', 'Task', 'Feature', 'Fire
 $script:WinWardenCatalog = $null
 
 function Get-WinWardenCatalogHash {
-    <# SHA-256 over every catalog resource, in a stable order. Used to detect tampering. #>
+    <#
+        SHA-256 over every catalog resource, in a stable order. The build stamps it into WinWarden.ps1 and
+        Preflight compares the two: this catches a damaged or partly edited file, not a deliberate change
+        (whoever edits the catalog can edit the stamped value too). It is not a signature.
+    #>
     $sha = [Security.Cryptography.SHA256]::Create()
     $sb = New-Object Text.StringBuilder
     foreach ($r in (Get-WinWardenResourceList -Prefix 'Catalog/tweaks/') + (Get-WinWardenResourceList -Prefix 'Catalog/lists/')) {
@@ -101,7 +105,8 @@ function Import-WinWardenCatalog {
     }
 
     $profiles = @()
-    try { $profiles = @((Get-WinWardenResource -RelativePath 'Catalog/lists/profiles.json' | ConvertFrom-Json).Profiles) } catch { }
+    try { $profiles = @((Get-WinWardenResource -RelativePath 'Catalog/lists/profiles.json' | ConvertFrom-Json).Profiles) }
+    catch { Write-WinWardenLog -Component 'Catalog' -Level WARN -Message "Profiles could not be loaded (profiles.json): $($_.Exception.Message). Only individual items can be selected." }
 
     $script:WinWardenCatalog = [pscustomobject]@{
         Categories = @($categories.ToArray() | Sort-Object Order)

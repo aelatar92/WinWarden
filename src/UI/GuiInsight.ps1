@@ -100,7 +100,7 @@ function Show-WinWardenAuditResult {
         $key = if ($res.Score -lt 50) { 'Err' } elseif ($res.Score -lt 75) { 'Warn' } else { 'Accent' }
         $G.C.AuditScore.Foreground = $G.Win.FindResource($key)
         $fixable = @($res.Checks | Where-Object { $_.Fix -and $_.Status -eq 'Fail' }).Count
-        $G.C.AuditSummary.Text = "Passed $($res.Passed), failed $($res.Failed), not determinable $($res.Unknown). $fixable failing check(s) can be fixed by WinWarden."
+        $G.C.AuditSummary.Text = "Passed $($res.Passed), failed $($res.Failed), not determinable $($res.Unknown) (score covers $($res.Coverage)% of the checks). $fixable failing check(s) can be fixed by WinWarden."
 }
 
 function Invoke-WinWardenAuditFix {
@@ -414,7 +414,7 @@ function Register-WinWardenInsightEvents {
         })
     $c.FwLockOff.Add_Click({
             if ((Show-WinWardenMessage -Text 'Turn Lockdown off and restore normal outbound traffic?' -Icon Question -Buttons YesNo) -ne 'Yes') { return }
-            Start-WinWardenJob -Title 'Disabling lockdown' -Work { Invoke-WinWardenRevert -Id 'Net.OutboundLockdown' } -OnDone { param($r, $err) Show-WinWardenSnack 'Lockdown disabled.'; Update-WinWardenFirewallPage; Start-WinWardenAuditJob }
+            Start-WinWardenJob -Title 'Disabling lockdown' -Work { Invoke-WinWardenRevert -Id 'Net.OutboundLockdown' -Force } -OnDone { param($r, $err) Show-WinWardenSnack 'Lockdown disabled.'; Update-WinWardenFirewallPage; Start-WinWardenAuditJob }
         })
     # Cleaner
     $c.CleanScan.Add_Click({ Start-WinWardenCleanScan })

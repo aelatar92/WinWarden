@@ -3,17 +3,37 @@
 
     Privacy first: nothing is contacted unless you press "Check for updates", run -CheckUpdate / -Update,
     or enable "Check for updates when WinWarden opens" in Settings (off by default).
-    The downloaded script must match the SHA-256 published in the same release's SHA256SUMS.txt and must
-    parse as valid PowerShell before it replaces the running copy (the old one is kept as .bak).
+    The downloaded files (WinWarden.ps1 and WinWarden.cmd) must match the SHA-256 values in the same
+    release's SHA256SUMS.txt and the script must parse as valid PowerShell before it replaces the running
+    copy (the old one is kept as .bak). This proves the download is intact; it is not a signature: whoever
+    could replace the release files could replace SHA256SUMS.txt too.
 #>
 
 $script:WinWardenRepo = 'aelatar92/WinWarden'
 
 function Compare-WinWardenVersion {
-    <# -1 if A < B, 0 if equal, 1 if A > B. Accepts 'v1.2.3' or '1.2.3'. #>
+    <# -1 if A < B, 0 if equal, 1 if A > B. Accepts 'v1.2.3', '1.2.3' and suffixes such as '1.2.0-beta.1' (ignored). #>
     param([Parameter(Mandatory)][string]$A, [Parameter(Mandatory)][string]$B)
-    $va = [version]($A.TrimStart('v', 'V')); $vb = [version]($B.TrimStart('v', 'V'))
+    $va = ConvertTo-WinWardenVersion $A; $vb = ConvertTo-WinWardenVersion $B
     return $va.CompareTo($vb)
+}
+
+function ConvertTo-WinWardenVersion {
+    param([Parameter(Mandatory)][string]$Text)
+    $m = [regex]::Match($Text.Trim(), '^[vV]?(\d+(?:\.\d+){1,3})')
+    if (-not $m.Success) { throw "Not a version number: '$Text'" }
+    return [version]$m.Groups[1].Value
+}
+
+function Read-WinWardenHashList {
+    <# SHA256SUMS.txt -> @{ 'WinWarden.ps1' = 'ABC...' }. Exact file names only ('*' binary marker allowed). #>
+    param([Parameter(Mandatory)][string]$Path)
+    $h = @{}
+    foreach ($l in Get-Content -LiteralPath $Path) {
+        $m = [regex]::Match($l, '^\s*([0-9A-Fa-f]{64})\s+\*?(.+?)\s*$')
+        if ($m.Success) { $h[$m.Groups[2].Value] = $m.Groups[1].Value.ToUpperInvariant() }
+    }
+    return $h
 }
 
 function Get-WinWardenLatestRelease {
@@ -36,9 +56,15 @@ function Test-WinWardenUpdatePackage {
     param([Parameter(Mandatory)][string]$Folder)
     $ps1 = Join-Path $Folder 'WinWarden.ps1'; $sums = Join-Path $Folder 'SHA256SUMS.txt'
     if (-not (Test-Path $ps1) -or -not (Test-Path $sums)) { throw 'Release is missing WinWarden.ps1 or SHA256SUMS.txt.' }
-    $expected = ((Get-Content $sums | Where-Object { $_ -match 'WinWarden\.ps1' } | Select-Object -First 1) -split '\s+')[0]
+    $list = Read-WinWardenHashList -Path $sums
+    $expected = $list['WinWarden.ps1']
     $actual = (Get-FileHash $ps1 -Algorithm SHA256).Hash
-    if (-not $expected -or $expected -ne $actual) { throw "SHA-256 mismatch (expected $expected, got $actual). Update aborted." }
+    if (-not $expected -or $expected -ne $actual) { throw "SHA-256 mismatch for WinWarden.ps1 (expected $expected, got $actual). Update aborted." }
+    $cmd = Join-Path $Folder 'WinWarden.cmd'
+    if (Test-Path -LiteralPath $cmd) {
+        $ce = $list['WinWarden.cmd']; $ca = (Get-FileHash $cmd -Algorithm SHA256).Hash
+        if (-not $ce -or $ce -ne $ca) { throw "SHA-256 mismatch for WinWarden.cmd (expected $ce, got $ca). Update aborted." }
+    }
     $t = $null; $e = $null
     [void][Management.Automation.Language.Parser]::ParseFile($ps1, [ref]$t, [ref]$e)
     if ($e) { throw "Downloaded script has syntax errors: $($e[0].Message)" }
@@ -57,9 +83,14 @@ function Update-WinWarden {
     $tmp = Join-Path $env:TEMP ('WinWarden-update-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     try {
-        foreach ($n in 'WinWarden.ps1', 'WinWarden.cmd', 'SHA256SUMS.txt') {
+        foreach ($n in 'SHA256SUMS.txt', 'WinWarden.ps1', 'WinWarden.cmd') {
             if (-not $info.Release.Assets[$n]) { if ($n -eq 'WinWarden.cmd') { continue } else { throw "Release asset $n not found." } }
             Invoke-WebRequest -Uri $info.Release.Assets[$n] -OutFile (Join-Path $tmp $n) -UseBasicParsing -TimeoutSec 120 -Headers @{ 'User-Agent' = 'WinWarden-Updater' }
+        }
+        # Releases before 1.1.1 listed only WinWarden.ps1: their launcher is not installed rather than trusted unverified.
+        if ((Test-Path (Join-Path $tmp 'WinWarden.cmd')) -and -not (Read-WinWardenHashList -Path (Join-Path $tmp 'SHA256SUMS.txt'))['WinWarden.cmd']) {
+            Remove-Item -LiteralPath (Join-Path $tmp 'WinWarden.cmd') -Force
+            Write-WinWardenLog -Component 'Update' -Level WARN -Message 'WinWarden.cmd has no SHA-256 in this release, so the existing launcher is kept.'
         }
         $hash = Test-WinWardenUpdatePackage -Folder $tmp
         $dir = Split-Path $script:WinWardenCompiledPath -Parent
@@ -68,7 +99,7 @@ function Update-WinWarden {
         if (Test-Path (Join-Path $tmp 'WinWarden.cmd')) { Copy-Item -LiteralPath (Join-Path $tmp 'WinWarden.cmd') -Destination (Join-Path $dir 'WinWarden.cmd') -Force }
         # Keep the copy used by scheduled tasks in sync.
         $bin = Join-Path (Get-WinWardenDataPath) 'bin\WinWarden.ps1'
-        if (Test-Path $bin) { Copy-Item -LiteralPath (Join-Path $tmp 'WinWarden.ps1') -Destination $bin -Force }
+        if (Test-Path $bin) { Remove-Item -LiteralPath $bin -Force; Copy-Item -LiteralPath (Join-Path $tmp 'WinWarden.ps1') -Destination $bin -Force }
         Write-WinWardenLog -Component 'Update' -Level OK -Message "Updated $($info.Current) -> $($info.Latest) (SHA-256 $hash verified). Restart WinWarden to use it."
         return [pscustomobject]@{ Current = $info.Current; Latest = $info.Latest; Available = $false; Updated = $true; Url = $info.Url }
     } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }

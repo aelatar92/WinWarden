@@ -46,21 +46,39 @@ function Invoke-WinWardenFleet {
     $argList = Get-WinWardenFleetArguments -Mode $Mode -ConfigName $configName -AcceptRisk:$AcceptRisk
     $results = New-Object System.Collections.Generic.List[object]
     $n = 0
-    foreach ($c in @($ComputerName | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)) {
+    $computers = @($ComputerName | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
+    $hashes = @{ 'WinWarden.ps1' = (Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash }
+    if ($ConfigPath) { $hashes[$configName] = (Get-FileHash -LiteralPath $ConfigPath -Algorithm SHA256).Hash }
+    foreach ($c in $computers) {
         $n++
         if (Test-WinWardenCancel) { break }
-        Send-WinWardenProgress -Current $n -Total $ComputerName.Count -Text "$c ($Mode)"
+        Send-WinWardenProgress -Current $n -Total $computers.Count -Text "$c ($Mode)"
         $row = [ordered]@{ Computer = $c; Status = ''; ExitCode = $null; Score = $null; Applied = $null; Detail = '' }
         $s = $null
         try {
             $p = @{ ComputerName = $c; ErrorAction = 'Stop' }
             if ($Credential) { $p.Credential = $Credential }
             $s = New-PSSession @p
-            Invoke-Command -Session $s -ScriptBlock { New-Item -ItemType Directory -Path 'C:\ProgramData\WinWarden\bin' -Force | Out-Null }
+            # The remote folder is locked to Administrators/SYSTEM (owner included) and the files are replaced, so a
+            # local user on that computer cannot pre-create or swap the files WinWarden runs elevated there.
+            Invoke-Command -Session $s -ArgumentList (, [string[]]@($hashes.Keys)) -ScriptBlock {
+                param($names)
+                foreach ($d in 'C:\ProgramData\WinWarden', 'C:\ProgramData\WinWarden\bin') {
+                    if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+                    & takeown.exe /F $d /A 2>&1 | Out-Null
+                    & icacls.exe $d /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q 2>&1 | Out-Null
+                }
+                # Delete before copying: an overwritten file keeps its old owner. Other files (task scripts) stay.
+                foreach ($n in $names) { Remove-Item -LiteralPath "C:\ProgramData\WinWarden\bin\$n" -Force -ErrorAction SilentlyContinue }
+            }
             Copy-Item -LiteralPath $script -Destination 'C:\ProgramData\WinWarden\bin\WinWarden.ps1' -ToSession $s -Force
             if ($ConfigPath) { Copy-Item -LiteralPath $ConfigPath -Destination "C:\ProgramData\WinWarden\bin\$configName" -ToSession $s -Force }
-            $r = Invoke-Command -Session $s -ArgumentList (, $argList) -ScriptBlock {
-                param($a)
+            $r = Invoke-Command -Session $s -ArgumentList (, $argList), $hashes -ScriptBlock {
+                param($a, $h)
+                foreach ($k in $h.Keys) {
+                    $got = (Get-FileHash -LiteralPath "C:\ProgramData\WinWarden\bin\$k" -Algorithm SHA256).Hash
+                    if ($got -ne $h[$k]) { return [pscustomobject]@{ Exit = 2; Output = "ERROR: $k changed after copying (SHA-256 $got). Not run." } }
+                }
                 $out = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" @a 2>&1 | ForEach-Object { [string]$_ }
                 [pscustomobject]@{ Exit = $LASTEXITCODE; Output = ($out -join "`n") }
             }

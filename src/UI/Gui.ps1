@@ -1180,11 +1180,16 @@ function Register-WinWardenEvents {
     $c.HistUndo.Add_Click({
             $r = Get-WinWardenHistorySelection; if (-not $r) { return }
             if ($r['Mode'] -ne 'Apply') { Show-WinWardenMessage -Text 'Only Apply sessions can be undone.' | Out-Null; return }
-            if ((Show-WinWardenMessage -Text "Undo session $($r['Id'])?`nEvery value it changed is put back exactly as it was." -Icon Question -Buttons YesNo) -ne 'Yes') { return }
-            Start-WinWardenJob -Title "Undoing session $($r['Id'])" -Arguments @{ Id = $r['Id'] } -Work { param($Id) Undo-WinWardenSession -SessionId $Id } -OnDone {
+            $conf = @(); try { $conf = @(Get-WinWardenUndoConflicts -SessionId $r['Id']) } catch { Show-WinWardenMessage -Text $_.Exception.Message -Icon Error | Out-Null; return }
+            if ($conf.Count) {
+                $list = ($conf | Select-Object -First 8 | ForEach-Object { " - $($_.SessionId)  $($_.Profile)" }) -join "`n"
+                $q = "Newer sessions changed some of the same settings:`n$list`n`nUndoing this older session now puts back values from before those changes. Undo the newer sessions first (or use 'Undo all'), unless you are sure.`n`nUndo this session anyway?"
+                if ((Show-WinWardenMessage -Text $q -Icon Warning -Buttons YesNo) -ne 'Yes') { return }
+            } elseif ((Show-WinWardenMessage -Text "Undo session $($r['Id'])?`nEvery value it changed is put back exactly as it was." -Icon Question -Buttons YesNo) -ne 'Yes') { return }
+            Start-WinWardenJob -Title "Undoing session $($r['Id'])" -Arguments @{ Id = $r['Id'] } -Work { param($Id) Undo-WinWardenSession -SessionId $Id -Force } -OnDone {
                 param($res, $err)
                 $x = @($res)[0]
-                if ($x) { Show-WinWardenSnack "Undo $($x.Status): restored $($x.Restored), failed $($x.Failed)." } else { Show-WinWardenMessage -Text "Nothing to undo.$(if ($err) { "`n$err" })" | Out-Null }
+                if ($x) { Show-WinWardenSnack "Undo $($x.Status): restored $($x.Restored), failed $($x.Failed)$(if ($x.NotReverted) { ", left in place $($x.NotReverted) (see Logs)" })." } else { Show-WinWardenMessage -Text "Nothing to undo.$(if ($err) { "`n$err" })" | Out-Null }
                 Update-WinWardenHistory; Start-WinWardenAuditJob
             }
         })

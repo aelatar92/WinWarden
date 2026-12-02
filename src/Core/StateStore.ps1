@@ -39,7 +39,28 @@ function Add-WinWardenSnapshotEntry {
     <# Appends a captured state and rewrites snapshot.json immediately, so a crash mid-run is still undoable. #>
     param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)]$Entry)
     $script:WinWardenSnapshot.Add($Entry)
+    Save-WinWardenSnapshot -Session $Session
+}
+
+function Save-WinWardenSnapshot {
+    param([Parameter(Mandatory)]$Session)
     Save-WinWardenJson -InputObject $script:WinWardenSnapshot.ToArray() -Path (Join-Path $Session.Dir 'snapshot.json') -Depth 15
+}
+
+function Test-WinWardenSessionTrusted {
+    <#
+        In the shared data folder a session counts only when Administrators/SYSTEM own its folder and
+        files: snapshots drive Undo, which runs elevated. (Per-user and test folders are not checked.)
+    #>
+    param([Parameter(Mandatory)][string]$Dir)
+    if ($script:WinWardenTestMode -or -not (Test-WinWardenAdmin)) { return $true }
+    foreach ($p in @($Dir) + @(Get-ChildItem -LiteralPath $Dir -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })) {
+        if (-not (Test-WinWardenTrustedItem -Path $p)) {
+            Write-WinWardenLog -Component 'Safety' -Level WARN -Message "Ignored session folder $(Split-Path -Leaf $Dir): '$(Split-Path -Leaf $p)' is not owned by Administrators or SYSTEM."
+            return $false
+        }
+    }
+    return $true
 }
 
 function Add-WinWardenJournal {
@@ -55,7 +76,8 @@ function Get-WinWardenSessions {
     $out = foreach ($d in Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue) {
         $f = Join-Path $d.FullName 'session.json'
         if (Test-Path -LiteralPath $f) {
-            try { $m = Read-WinWardenJson -Path $f; $m | Add-Member -NotePropertyName Dir -NotePropertyValue $d.FullName -Force; $m } catch { }
+            try { $m = Read-WinWardenJson -Path $f; $m | Add-Member -NotePropertyName Dir -NotePropertyValue $d.FullName -Force; $m }
+            catch { Write-WinWardenLog -Component 'History' -Level WARN -Message "Session $($d.Name) is unreadable and was skipped: $($_.Exception.Message)" }
         }
     }
     return @($out | Sort-Object Created -Descending)
@@ -65,7 +87,8 @@ function Get-WinWardenSession {
     param([Parameter(Mandatory)][string]$Id)
     $dir = Join-Path (Get-WinWardenDataPath -Child Sessions) $Id
     $f = Join-Path $dir 'session.json'
-    if (-not (Test-Path -LiteralPath $f)) { throw "Session '$Id' not found." }
+    if ($Id -notmatch '^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$' -or -not (Test-Path -LiteralPath $f)) { throw "Session '$Id' not found." }
+    if (-not (Test-WinWardenSessionTrusted -Dir $dir)) { throw "Session '$Id' is not trusted (its files were not written by WinWarden running as administrator)." }
     $meta = Read-WinWardenJson -Path $f
     $snapFile = Join-Path $dir 'snapshot.json'
     $snap = @()
@@ -92,7 +115,7 @@ function Find-WinWardenSnapshotForItem {
     foreach ($s in Get-WinWardenSessions) {
         if ($s.Mode -ne 'Apply' -or $ItemId -notin @($s.Items) -or $ItemId -in @($s.UndoneItems)) { continue }
         $snapFile = Join-Path $s.Dir 'snapshot.json'
-        if (-not (Test-Path -LiteralPath $snapFile)) { continue }
+        if (-not (Test-Path -LiteralPath $snapFile) -or -not (Test-WinWardenSessionTrusted -Dir $s.Dir)) { continue }
         $entries = @(Read-WinWardenJson -Path $snapFile | Where-Object { $_.ItemId -eq $ItemId })
         if ($entries.Count) { return [pscustomobject]@{ SessionId = $s.Id; Entries = $entries } }
     }
@@ -106,6 +129,8 @@ function New-WinWardenRestorePoint {
     #>
     param([string]$Description = 'WinWarden - before changes')
     $srKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
+    # Remember the administrator's own value (if any) so it is put back afterwards, not deleted.
+    $prev = (Get-ItemProperty -Path $srKey -Name SystemRestorePointCreationFrequency -ErrorAction SilentlyContinue).SystemRestorePointCreationFrequency
     try {
         Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue
         New-ItemProperty -Path $srKey -Name SystemRestorePointCreationFrequency -PropertyType DWord -Value 0 -Force | Out-Null
@@ -118,7 +143,8 @@ function New-WinWardenRestorePoint {
         Write-WinWardenLog -Component 'Safety' -Level WARN -Message "Restore point could not be created: $($_.Exception.Message)"
         return $false
     } finally {
-        Remove-ItemProperty -Path $srKey -Name SystemRestorePointCreationFrequency -ErrorAction SilentlyContinue
+        if ($null -ne $prev) { Set-ItemProperty -Path $srKey -Name SystemRestorePointCreationFrequency -Value $prev -Type DWord -ErrorAction SilentlyContinue }
+        else { Remove-ItemProperty -Path $srKey -Name SystemRestorePointCreationFrequency -ErrorAction SilentlyContinue }
     }
 }
 

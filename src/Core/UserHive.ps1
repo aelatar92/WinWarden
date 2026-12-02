@@ -11,11 +11,11 @@
 $script:WinWardenMountedHives = New-Object System.Collections.Generic.List[string]
 
 function Get-WinWardenProfiles {
-    <# Real local user profiles (SID S-1-5-21-*), with their folder and load state. #>
+    <# Real user profiles (local/AD S-1-5-21-*, Entra ID S-1-12-1-*), with their folder and load state. #>
     $list = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
     foreach ($k in Get-ChildItem $list -ErrorAction SilentlyContinue) {
         $sid = $k.PSChildName
-        if ($sid -notlike 'S-1-5-21-*') { continue }
+        if ($sid -notlike 'S-1-5-21-*' -and $sid -notlike 'S-1-12-1-*') { continue }   # local/AD and Microsoft Entra ID accounts
         $path = (Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue).ProfileImagePath
         if (-not $path -or -not (Test-Path -LiteralPath $path)) { continue }
         [pscustomobject]@{

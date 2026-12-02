@@ -24,6 +24,7 @@ USAGE
   WinWarden.cmd -Revert Id1,Id2                  Revert tweaks (from snapshot, else Windows default)
   WinWarden.cmd -Sessions                        List past sessions
   WinWarden.cmd -Undo -Session <id>              Undo a whole session
+  WinWarden.cmd -Undo -Session <id> -Force       ...even if newer sessions changed the same settings
   WinWarden.cmd -UndoAll                         Undo every WinWarden change (original state)
   WinWarden.cmd -DriftCheck [-Fix]               Find tweaks Windows reverted (and re-apply them)
   WinWarden.cmd -Monitor [-Seconds 60]           Watch which programs contact trackers
@@ -125,6 +126,22 @@ function Invoke-WinWardenApplyFlow {
     return $script:WinWardenExit.OK
 }
 
+function Split-WinWardenListArg {
+    <#
+        List parameters arrive as arrays (PowerShell), as 'a,b' (cmd / -File) or as 'a|b' (elevated relaunch,
+        see Start-WinWardenElevated: '|' never occurs in paths or ids). -Paths: an existing path is never
+        split, so a file name with a comma stays whole.
+    #>
+    param($Values, [switch]$Paths)
+    $out = foreach ($v in @($Values)) {
+        if ([string]::IsNullOrWhiteSpace($v)) { continue }
+        if ($v -match '\|') { $v -split '\|' }
+        elseif ($Paths -and (Test-Path -LiteralPath $v)) { $v }
+        else { $v -split ',' }
+    }
+    return @($out | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+}
+
 function Invoke-WinWardenCli {
     param([Parameter(Mandatory)][hashtable]$P)
     if ($P.Help) { Show-WinWardenHelp; return 0 }
@@ -190,7 +207,7 @@ function Invoke-WinWardenCli {
         $r = Invoke-WinWardenSecurityAudit
         if ($P.Json) { [Console]::Out.WriteLine(($r | ConvertTo-Json -Depth 4 -Compress)); return 0 }
         Write-WinWardenTable -Rows @($r.Checks | Sort-Object @{ e = { @{ Fail = 0; Unknown = 1; Pass = 2 }[$_.Status] } }) -Property Status, Severity, Title, Detail, Fix
-        Write-Host "Security score: $($r.Score)/100  |  passed $($r.Passed), failed $($r.Failed), unknown $($r.Unknown)" -ForegroundColor Cyan
+        Write-Host "Security score: $($r.Score)/100 (based on $($r.Coverage)% of the checks)  |  passed $($r.Passed), failed $($r.Failed), unknown $($r.Unknown)" -ForegroundColor Cyan
         $fixes = @($r.Checks | Where-Object { $_.Fix -and $_.Status -eq 'Fail' } | ForEach-Object { $_.Fix })
         if ($fixes) { Write-Host "Fix with: WinWarden.cmd -Apply $($fixes -join ',')" -ForegroundColor Yellow }
         if ($P.Out) { Export-WinWardenSecurityAudit -Audit $r -Path $P.Out; Write-Host "Saved $($P.Out)" }
@@ -198,7 +215,7 @@ function Invoke-WinWardenCli {
     }
 
     if ($P.Clean) {
-        $ids = @($P.Clean | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+        $ids = @(Split-WinWardenListArg -Values $P.Clean)
         $m = @(Invoke-WinWardenClean -Id $ids -DryRun)
         Write-WinWardenTable -Rows $m -Property Id, Items, SizeMB, Blocked, Note
         if ($P.DryRun) { Write-Host 'Dry run: nothing was removed.' -ForegroundColor Cyan; return 0 }
@@ -209,7 +226,7 @@ function Invoke-WinWardenCli {
     }
 
     if ($P.Shred) {
-        $paths = @($P.Shred | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+        $paths = @(Split-WinWardenListArg -Values $P.Shred -Paths)
         if (-not $P.Silent) {
             Write-Host 'Files will be overwritten and deleted. They cannot be recovered. (On SSDs and cloud-synced folders old copies may survive.)' -ForegroundColor Yellow
             $a = Read-Host "Shred $($paths.Count) path(s)? (y/n)"; if ($a -notmatch '^[Yy]') { return 2 }
@@ -234,7 +251,7 @@ function Invoke-WinWardenCli {
     if ($P.Fleet) {
         if (-not $P.Computers) { Write-Host '-Fleet needs -Computers pc1,pc2' -ForegroundColor Red; return 2 }
         $mode = if ($P.Audit) { 'Audit' } elseif ($P.DryRun) { 'DryRun' } else { 'Apply' }
-        $pcs = @($P.Computers | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+        $pcs = @(Split-WinWardenListArg -Values $P.Computers)
         if ($mode -eq 'Apply' -and -not $P.Silent) { $a = Read-Host "Apply '$($P.Config)' on $($pcs.Count) computer(s)? (y/n)"; if ($a -notmatch '^[Yy]') { return 2 } }
         $cred = if ($P.Silent) { $null } else { Get-Credential -Message 'Administrator account for the remote computers (Cancel = use your current account)' }
         $r = Invoke-WinWardenFleet -ComputerName $pcs -Mode $mode -ConfigPath $P.Config -Credential $cred -AcceptRisk:([bool]$P.AcceptRisk)
@@ -251,7 +268,7 @@ function Invoke-WinWardenCli {
     }
 
     if ($P.BenchmarkCompare) {
-        $ids = @($P.BenchmarkCompare | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+        $ids = @(Split-WinWardenListArg -Values $P.BenchmarkCompare)
         $all = Get-WinWardenBenchmarks
         if ($ids.Count -ne 2) { Write-WinWardenTable -Rows $all -Property Id, Label, Time; Write-Host 'Give two ids: -BenchmarkCompare <before>,<after>' -ForegroundColor Yellow; return 2 }
         $b = $all | Where-Object Id -eq $ids[0]; $a = $all | Where-Object Id -eq $ids[1]
@@ -269,18 +286,38 @@ function Invoke-WinWardenCli {
 
     if ($P.Undo) {
         if (-not $P.Session) { Write-Host '-Undo needs -Session <id> (see -Sessions).' -ForegroundColor Red; return 2 }
-        if (-not $P.Silent) { $a = Read-Host "Undo session $($P.Session)? (y/n)"; if ($a -notmatch '^[Yy]') { return 2 } }
-        $r = Undo-WinWardenSession -SessionId $P.Session
+        $force = [bool]$P.Force
+        $conf = @(Get-WinWardenUndoConflicts -SessionId $P.Session)
+        if ($conf.Count -and -not $force) {
+            Write-Host "Newer sessions changed some of the same settings: $(($conf | ForEach-Object { $_.SessionId }) -join ', ')." -ForegroundColor Yellow
+            Write-Host 'Undo those first (or use -UndoAll, which goes newest first). Undoing this one now restores values from before them.' -ForegroundColor Yellow
+            if ($P.Silent) { Write-Host 'Add -Force to undo it anyway.' -ForegroundColor Red; return 2 }
+            $a = Read-Host 'Undo this session anyway? (y/n)'; if ($a -notmatch '^[Yy]') { return 2 }
+            $force = $true
+        } elseif (-not $P.Silent) { $a = Read-Host "Undo session $($P.Session)? (y/n)"; if ($a -notmatch '^[Yy]') { return 2 } }
+        $r = Undo-WinWardenSession -SessionId $P.Session -Force:$force
         if ($r -and $r.Failed) { return 1 } else { return 0 }
     }
 
     if ($P.Revert) {
-        $ids = @($P.Revert | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
-        $plan = New-WinWardenPlan -Id $ids -Mode Revert -Target (Get-WinWardenTargetFromParams -P $P)
-        Write-WinWardenPlan -Plan $plan
+        $ids = @(Split-WinWardenListArg -Values $P.Revert)
+        # Ad-hoc changes (Custom.*: services, firewall rules, hosts...) are not catalog items: they can only be
+        # reverted from the snapshot that recorded them, so they are listed apart from the catalog plan.
+        $cat = Import-WinWardenCatalog
+        $catIds = @($ids | Where-Object { $cat.ById.ContainsKey($_) })
+        $other = @($ids | Where-Object { -not $cat.ById.ContainsKey($_) })
+        foreach ($o in $other) {
+            if (Find-WinWardenSnapshotForItem -ItemId $o) { Write-Host "  $o : restored from its snapshot" }
+            else { Write-Host "Unknown id '$o': not in the catalog and no snapshot holds it." -ForegroundColor Red; return 2 }
+        }
+        if ($catIds) {
+            $plan = New-WinWardenPlan -Id $catIds -Mode Revert -Target (Get-WinWardenTargetFromParams -P $P)
+            Write-WinWardenPlan -Plan $plan
+        }
         if ($P.DryRun) { return 0 }
         if (-not $P.Silent) { $a = Read-Host 'Revert these items? (y/n)'; if ($a -notmatch '^[Yy]') { return 2 } }
-        Invoke-WinWardenRevert -Id $ids -Target (Get-WinWardenTargetFromParams -P $P) | Out-Null
+        $res = @(Invoke-WinWardenRevert -Id $ids -Target (Get-WinWardenTargetFromParams -P $P) -Force:([bool]$P.Force))
+        if (@($res | Where-Object { $_.Failed }).Count) { return 1 }
         return 0
     }
 
@@ -315,7 +352,7 @@ function Invoke-WinWardenCli {
     # Selection-based modes
     $ids = @(); $profileName = $null
     if ($P.ProfileName) { $ids += Resolve-WinWardenProfile -Name $P.ProfileName; $profileName = $P.ProfileName }
-    if ($P.Apply) { $ids += @($P.Apply | ForEach-Object { $_ -split ',' } | Where-Object { $_ }) }
+    if ($P.Apply) { $ids += @(Split-WinWardenListArg -Values $P.Apply) }
     if ($P.Config) {
         $cfg = Import-WinWardenConfig -Path $P.Config
         $ids += $cfg.Items

@@ -46,6 +46,7 @@ param(
     [switch]$RollbackOnError,
     [switch]$ReapplyIfUpgraded,
     [switch]$UndoAll,
+    [switch]$Force,          # -Undo / -Revert: restore an older snapshot even when newer sessions changed the same settings
     [switch]$DriftCheck,
     [switch]$Fix,
     [switch]$Notify,
@@ -101,7 +102,8 @@ function Start-WinWardenElevated {
     foreach ($k in $Bound.Keys) {
         $v = $Bound[$k]
         if ($v -is [System.Management.Automation.SwitchParameter]) { if ($v.IsPresent) { $argList += "-$k" } }
-        elseif ($v -is [array]) { $argList += "-$k"; $argList += (Format-WinWardenElevatedArg ($v -join ',')) }
+        # '|' cannot appear in a file name or an id, so list items that contain commas survive the trip.
+        elseif ($v -is [array]) { $argList += "-$k"; $argList += (Format-WinWardenElevatedArg ($v -join '|')) }
         else { $argList += "-$k"; $argList += (Format-WinWardenElevatedArg ([string]$v)) }
     }
     if ($Wait -and -not $Bound.ContainsKey('Silent')) { $argList += '-PauseAtEnd' }
@@ -117,6 +119,12 @@ function Start-WinWardenElevated {
 
 #region Main
 $bound = @{}; foreach ($k in $PSBoundParameters.Keys) { $bound[$k] = $PSBoundParameters[$k] }
+# Relative paths are made absolute here, against the folder the command was typed in: an elevated
+# relaunch (Start-Process -Verb RunAs) starts in System32, where they would point somewhere else.
+$abs = { param($p) if ([string]::IsNullOrWhiteSpace($p)) { $p } else { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p) } }
+foreach ($k in 'Config', 'Out', 'Export', 'BlockApp', 'AllowApp') { if ($bound.ContainsKey($k)) { $bound[$k] = & $abs $bound[$k] } }
+if ($bound.ContainsKey('UnblockApp') -and $bound['UnblockApp'] -match '[\\/:]') { $bound['UnblockApp'] = & $abs $bound['UnblockApp'] }
+if ($bound.ContainsKey('Shred')) { $bound['Shred'] = [string[]]@(Split-WinWardenListArg -Values $bound['Shred'] -Paths | ForEach-Object { & $abs $_ }) }
 $P = @{}; foreach ($k in $bound.Keys) { $v = $bound[$k]; if ($v -is [System.Management.Automation.SwitchParameter]) { $P[$k] = $v.IsPresent } else { $P[$k] = $v } }
 
 $cliKeys = @($P.Keys | Where-Object { $_ -notin 'GUI', 'NoElevate', 'PauseAtEnd', 'Verbose', 'Debug', 'ErrorAction' })

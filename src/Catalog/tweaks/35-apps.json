@@ -14,7 +14,7 @@
     {
       "Id": "Apps.RemoveEdge", "Kind": "Repair", "Risk": "Advanced", "Group": "Microsoft apps", "Handler": "RemoveEdge",
       "Title": "Uninstall Microsoft Edge (browser only)",
-      "Description": "Runs Edge's own system-level uninstaller. The Edge WebView2 runtime, which many apps depend on, is kept.",
+      "Description": "Runs Edge's own system-level uninstaller. The Edge WebView2 runtime, which many apps depend on, is kept, and so is your Edge profile (bookmarks, passwords, history in %LOCALAPPDATA%\\Microsoft\\Edge) so another browser can import it.",
       "Warnings": ["Windows features that open Edge directly (widgets, help links) may stop working.", "Edge can come back with Windows feature updates.", "Install another browser BEFORE removing Edge."]
     },
     {

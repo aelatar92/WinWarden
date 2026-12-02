@@ -11,7 +11,8 @@
       "Description": "Blocks connections from any app to known phishing, scam and malware hosts (not only in Edge). Requires Microsoft Defender to be the active antivirus.",
       "Actions": [ { "Type": "Exec", "Label": "Set-MpPreference EnableNetworkProtection",
         "Apply": "Set-MpPreference -EnableNetworkProtection Enabled -ErrorAction Stop",
-        "Revert": "Set-MpPreference -EnableNetworkProtection Disabled -ErrorAction Stop",
+        "Capture": "[int](Get-MpPreference -ErrorAction Stop).EnableNetworkProtection",
+        "Revert": "$m = if ($null -ne $Captured -and [int]$Captured -in 0, 1, 2) { @('Disabled', 'Enabled', 'AuditMode')[[int]$Captured] } else { 'Disabled' }; Set-MpPreference -EnableNetworkProtection $m -ErrorAction Stop",
         "Test": "(Get-MpPreference -ErrorAction Stop).EnableNetworkProtection -eq 1" } ]
     },
     {
@@ -20,7 +21,8 @@
       "Description": "Defender blocks adware, bundleware and crypto-miners that are not strictly malware.",
       "Actions": [ { "Type": "Exec", "Label": "Set-MpPreference PUAProtection",
         "Apply": "Set-MpPreference -PUAProtection Enabled -ErrorAction Stop",
-        "Revert": "Set-MpPreference -PUAProtection Disabled -ErrorAction Stop",
+        "Capture": "[int](Get-MpPreference -ErrorAction Stop).PUAProtection",
+        "Revert": "$m = if ($null -ne $Captured -and [int]$Captured -in 0, 1, 2) { @('Disabled', 'Enabled', 'AuditMode')[[int]$Captured] } else { 'Disabled' }; Set-MpPreference -PUAProtection $m -ErrorAction Stop",
         "Test": "(Get-MpPreference -ErrorAction Stop).PUAProtection -eq 1" } ]
     },
     {
@@ -50,9 +52,10 @@
       "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager", "Name": "DisableWpbtExecution", "Value": 1, "Default": { "Delete": true } } ]
     },
     {
-      "Id": "Security.RemoteAssistance", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "System",
+      "Id": "Security.RemoteAssistance", "Kind": "Tweak", "Risk": "Safe", "Recommended": false, "Group": "System", "Requires": ["Unmanaged"],
       "Title": "Disable Remote Assistance",
-      "Description": "Nobody can be invited to view or control this PC through Remote Assistance. Remote Desktop and Quick Assist are not affected.",
+      "Description": "Nobody can be invited to view or control this PC through Remote Assistance. Remote Desktop and Quick Assist are not affected. Not offered on PCs managed by an organisation.",
+      "Warnings": ["If an IT team or a relative helps you through Remote Assistance (msra.exe), they can no longer connect until this is undone."],
       "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Remote Assistance", "Name": "fAllowToGetHelp", "Value": 0, "Default": { "Value": 1 } } ]
     },
     {
@@ -87,7 +90,7 @@
       "Id": "Security.FirewallOn", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "System",
       "Title": "Turn the firewall on for every network",
       "Description": "Enables Windows Firewall for the Domain, Private and Public profiles. Undo deliberately leaves the firewall on.",
-      "Actions": [ { "Type": "Exec", "Label": "Set-NetFirewallProfile -Enabled True",
+      "Actions": [ { "Type": "Exec", "Label": "Set-NetFirewallProfile -Enabled True", "NoRevert": true,
         "Apply": "Set-NetFirewallProfile -All -Enabled True -ErrorAction Stop",
         "Revert": "Write-WinWardenLog -Component 'Firewall' -Level WARN -Message 'Undo keeps the firewall on for safety.'",
         "Test": "@(Get-NetFirewallProfile -ErrorAction Stop | Where-Object { -not $_.Enabled }).Count -eq 0" } ]

@@ -52,8 +52,10 @@ function Get-WinWardenSecurityChecks {
                 else { New-WinWardenCheckResult Pass "ConsentPromptBehaviorAdmin = $c" }
             } },
         @{ Id = 'AdminCount'; Category = 'Accounts'; Severity = 'Medium'; Title = 'Few local administrator accounts'; Test = {
-                $m = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | Where-Object { $_.ObjectClass -eq 'User' })
-                if ($m.Count -le 2) { New-WinWardenCheckResult Pass "$($m.Count) administrator account(s)" } else { New-WinWardenCheckResult Fail "$($m.Count) administrator accounts - use a standard account for daily work" }
+                # Disabled local accounts (typically the built-in Administrator) cannot sign in, so they do not count.
+                $disabled = @{}; foreach ($u in Get-LocalUser -ErrorAction SilentlyContinue) { if (-not $u.Enabled) { $disabled[$u.SID.Value] = $true } }
+                $m = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | Where-Object { $_.ObjectClass -eq 'User' -and -not $disabled.ContainsKey([string]$_.SID.Value) })
+                if ($m.Count -le 2) { New-WinWardenCheckResult Pass "$($m.Count) enabled administrator account(s)" } else { New-WinWardenCheckResult Fail "$($m.Count) enabled administrator accounts - use a standard account for daily work" }
             } },
         @{ Id = 'Guest'; Category = 'Accounts'; Severity = 'Medium'; Title = 'Guest account disabled'; Fix = 'Security.GuestDisabled'; Test = {
                 $g = Get-LocalUser -ErrorAction Stop | Where-Object { $_.SID -like '*-501' }
@@ -69,9 +71,21 @@ function Get-WinWardenSecurityChecks {
                 else { New-WinWardenCheckResult Pass 'Not configured' }
             } },
         @{ Id = 'PasswordLength'; Category = 'Accounts'; Severity = 'Low'; Title = 'Local password minimum length >= 8'; Test = {
-                $line = (net.exe accounts) | Where-Object { $_ -match '^Minimum password length' } | Select-Object -First 1
-                if (-not $line) { return (New-WinWardenCheckResult Unknown 'Not readable (non-English Windows or Microsoft account)') }
-                $n = [int]($line -replace '\D', '')
+                # secedit writes fixed English key names in every Windows language (net accounts output is translated).
+                $n = $null
+                $tmp = Join-Path $env:TEMP ('ww-secpol-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.inf')
+                try {
+                    & secedit.exe /export /cfg $tmp /areas SECURITYPOLICY /quiet 2>&1 | Out-Null
+                    if (Test-Path -LiteralPath $tmp) {
+                        $l = Get-Content -LiteralPath $tmp -Encoding Unicode | Where-Object { $_ -match '^\s*MinimumPasswordLength\s*=\s*(\d+)' } | Select-Object -First 1
+                        if ($l -match '=\s*(\d+)') { $n = [int]$Matches[1] }
+                    }
+                } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+                if ($null -eq $n) {
+                    $line = (net.exe accounts) | Where-Object { $_ -match '^Minimum password length' } | Select-Object -First 1
+                    if ($line) { $n = [int]($line -replace '\D', '') }
+                }
+                if ($null -eq $n) { return (New-WinWardenCheckResult Unknown 'Not readable (needs administrator)') }
                 if ($n -ge 8) { New-WinWardenCheckResult Pass "$n characters" } else { New-WinWardenCheckResult Fail "$n characters (only affects local accounts; Microsoft accounts use their own policy)" }
             } },
         @{ Id = 'DefenderRealtime'; Category = 'Antivirus'; Severity = 'High'; Title = 'Antivirus real-time protection on'; Test = {
@@ -101,9 +115,14 @@ function Get-WinWardenSecurityChecks {
                 $off = @(Get-NetFirewallProfile -ErrorAction Stop | Where-Object { -not $_.Enabled })
                 if (-not $off) { New-WinWardenCheckResult Pass 'Domain, Private and Public on' } else { New-WinWardenCheckResult Fail "Off for: $(($off.Name) -join ', ')" }
             } },
-        @{ Id = 'RDP'; Category = 'Network'; Severity = 'Medium'; Title = 'Remote Desktop disabled (or protected)'; Fix = 'Security.RdpDisable'; Test = {
+        # The fix only adds Network Level Authentication: switching Remote Desktop off is never proposed
+        # automatically, because on a PC administered remotely that would lock the administrator out.
+        @{ Id = 'RDP'; Category = 'Network'; Severity = 'Medium'; Title = 'Remote Desktop disabled (or protected)'; Fix = 'Security.RdpNla'; Test = {
                 $deny = Get-WinWardenRegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' 'fDenyTSConnections'
-                if ($deny -ne 0) { New-WinWardenCheckResult Pass 'Remote Desktop is off' } else { New-WinWardenCheckResult Fail 'Remote Desktop is ON - disable it if you do not use it' }
+                $nla = Get-WinWardenRegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' 'UserAuthentication'
+                if ($deny -ne 0) { New-WinWardenCheckResult Pass 'Remote Desktop is off' }
+                elseif ($nla -ne 0) { New-WinWardenCheckResult Pass 'Remote Desktop is on, protected by Network Level Authentication (turn it off in Settings if you never use it)' }
+                else { New-WinWardenCheckResult Fail 'Remote Desktop is on WITHOUT Network Level Authentication' }
             } },
         @{ Id = 'RdpNla'; Category = 'Network'; Severity = 'High'; Title = 'Remote Desktop requires Network Level Authentication'; Fix = 'Security.RdpNla'; Test = {
                 $deny = Get-WinWardenRegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' 'fDenyTSConnections'
@@ -169,9 +188,12 @@ function Invoke-WinWardenSecurityAudit {
     $total = 0; $got = 0
     foreach ($k in $known) { $w = $script:WinWardenSevWeight[$k.Severity]; $total += $w; if ($k.Status -eq 'Pass') { $got += $w } }
     $score = if ($total) { [int][math]::Round(100 * $got / $total) } else { 0 }
-    Write-WinWardenLog -Component 'SecurityAudit' -Message "Security audit: score $score, $(@($known | Where-Object Status -eq 'Fail').Count) failing check(s)."
+    # Share of checks that could be determined: a high score with low coverage means little (e.g. not elevated).
+    $coverage = if ($rows.Count) { [int][math]::Round(100 * $known.Count / $rows.Count) } else { 0 }
+    Write-WinWardenLog -Component 'SecurityAudit' -Message "Security audit: score $score ($coverage% of checks determinable), $(@($known | Where-Object Status -eq 'Fail').Count) failing check(s)."
     return [pscustomobject]@{
         Score   = $score
+        Coverage = $coverage
         Passed  = @($rows.ToArray() | Where-Object Status -eq 'Pass').Count
         Failed  = @($rows.ToArray() | Where-Object Status -eq 'Fail').Count
         Unknown = @($rows.ToArray() | Where-Object Status -eq 'Unknown').Count
@@ -182,7 +204,7 @@ function Invoke-WinWardenSecurityAudit {
 function Export-WinWardenSecurityAudit {
     param([Parameter(Mandatory)]$Audit, [Parameter(Mandatory)][string]$Path)
     $sections = @(
-        @{ Title = "Security score: $($Audit.Score) / 100"; Text = "Passed $($Audit.Passed), failed $($Audit.Failed), not determinable $($Audit.Unknown)." },
+        @{ Title = "Security score: $($Audit.Score) / 100"; Text = "Passed $($Audit.Passed), failed $($Audit.Failed), not determinable $($Audit.Unknown) (score based on $($Audit.Coverage)% of the checks)." },
         @{ Title = 'Checks'; Rows = @($Audit.Checks | Sort-Object @{ e = { @{ Fail = 0; Unknown = 1; Pass = 2 }[$_.Status] } }, Category | Select-Object Status, Severity, Category, Title, Detail, Fix) }
     )
     ConvertTo-WinWardenHtml -Title 'WinWarden security audit' -Sections $sections | Set-Content -LiteralPath $Path -Encoding UTF8

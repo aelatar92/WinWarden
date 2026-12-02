@@ -48,13 +48,21 @@ function Invoke-WinWardenRepair_RemoveEdge {
     Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\EdgeUpdateDev' -Name AllowUninstall -Value 1 -Type DWord
     $stubDir = Join-Path $env:SystemRoot 'SystemApps\Microsoft.MicrosoftEdge_8wekyb3d8bbwe'
     $stub = Join-Path $stubDir 'MicrosoftEdge.exe'
-    $createdStub = $false
-    if (-not (Test-Path $stub)) { New-Item -ItemType Directory -Path $stubDir -Force | Out-Null; New-Item -ItemType File -Path $stub -Force | Out-Null; $createdStub = $true }
+    $createdStub = $false; $createdDir = $false
+    if (-not (Test-Path $stub)) {
+        if (-not (Test-Path $stubDir)) { New-Item -ItemType Directory -Path $stubDir -Force | Out-Null; $createdDir = $true }
+        New-Item -ItemType File -Path $stub -Force | Out-Null; $createdStub = $true
+    }
     try {
         Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-        Invoke-WinWardenNative -FilePath $setup.FullName -Arguments '--uninstall', '--system-level', '--force-uninstall', '--delete-profile' -AllowedExitCodes 0, 19 | Out-Null
+        # No --delete-profile: bookmarks, passwords and history stay in %LOCALAPPDATA%\Microsoft\Edge\User Data
+        # (the Privacy cleaner can remove history and cookies; another browser can import the rest).
+        Invoke-WinWardenNative -FilePath $setup.FullName -Arguments '--uninstall', '--system-level', '--force-uninstall' -AllowedExitCodes 0, 19 | Out-Null
     } finally {
         if ($createdStub) { Remove-Item $stub -Force -ErrorAction SilentlyContinue }
+        if ($createdDir) { Remove-Item $stubDir -Recurse -Force -ErrorAction SilentlyContinue }
+        # The unlock is only needed while the uninstaller runs.
+        Remove-ItemProperty 'HKLM:\SOFTWARE\Microsoft\EdgeUpdateDev' -Name AllowUninstall -ErrorAction SilentlyContinue
     }
     # Ask Edge Update not to reinstall the browser.
     New-Item 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate' -Force -ErrorAction SilentlyContinue | Out-Null
@@ -66,7 +74,11 @@ function Invoke-WinWardenRepair_RemoveEdge {
 function Invoke-WinWardenRepair_WingetUpgradeAll {
     param($Item)
     if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) { throw 'winget is not available. Install "App Installer" from the Microsoft Store.' }
-    return (Invoke-WinWardenNative -FilePath 'winget.exe' -Arguments 'upgrade', '--all', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity' -AllowedExitCodes 0, -1978335189)
+    $out = Invoke-WinWardenNative -FilePath 'winget.exe' -Arguments 'upgrade', '--all', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity' -AllowedExitCodes 0, -1978335189
+    # The full list of what was upgraded is kept (the log only holds the last lines).
+    $file = Join-Path (Get-WinWardenDataPath -Child Reports) ('winget-upgrade-' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.txt')
+    Set-Content -LiteralPath $file -Value $out -Encoding UTF8
+    return "$(@($out -split "`n" | Select-Object -Last 3) -join "`n")`nFull output: $file"
 }
 #endregion
 
@@ -90,7 +102,7 @@ function Invoke-WinWardenRepair_DiskCleanup {
     param($Item)
     $drive = $env:SystemDrive.TrimEnd(':')
     $p = Start-Process -FilePath 'cleanmgr.exe' -ArgumentList "/d $drive /VERYLOWDISK" -PassThru -WindowStyle Hidden
-    $p.WaitForExit(1800000) | Out-Null
+    if (-not $p.WaitForExit(1800000)) { throw 'Disk Cleanup did not finish within 30 minutes; it keeps running in the background (cleanmgr.exe).' }
     return 'Disk Cleanup finished.'
 }
 
@@ -112,10 +124,23 @@ function Invoke-WinWardenRepair_ResetWindowsUpdate {
     $services = 'wuauserv', 'bits', 'cryptsvc', 'msiserver', 'UsoSvc'
     foreach ($s in $services) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue }
     $stamp = (Get-Date).ToString('yyyyMMddHHmmss')
-    foreach ($p in @("$env:SystemRoot\SoftwareDistribution", "$env:SystemRoot\System32\catroot2")) {
-        if (Test-Path $p) { Rename-Item -LiteralPath $p -NewName ((Split-Path $p -Leaf) + ".bak-$stamp") -ErrorAction Stop }
+    $renamed = @()
+    try {
+        foreach ($p in @("$env:SystemRoot\SoftwareDistribution", "$env:SystemRoot\System32\catroot2")) {
+            if (Test-Path $p) {
+                $new = (Split-Path $p -Leaf) + ".bak-$stamp"
+                Rename-Item -LiteralPath $p -NewName $new -ErrorAction Stop
+                $renamed += [pscustomobject]@{ Old = $p; New = Join-Path (Split-Path $p -Parent) $new }
+            }
+        }
+    } catch {
+        # Put back what was already renamed so Windows Update keeps its history if the second rename fails.
+        foreach ($r in $renamed) { if (-not (Test-Path $r.Old)) { Rename-Item -LiteralPath $r.New -NewName (Split-Path $r.Old -Leaf) -ErrorAction SilentlyContinue } }
+        throw "Could not rename the update caches (a file is in use): $($_.Exception.Message)"
+    } finally {
+        # Services always come back, whether the renames worked or not.
+        foreach ($s in $services) { Start-Service -Name $s -ErrorAction SilentlyContinue }
     }
-    foreach ($s in $services) { Start-Service -Name $s -ErrorAction SilentlyContinue }
     return "Update caches renamed with suffix .bak-$stamp (delete them later to free space)."
 }
 
@@ -130,9 +155,15 @@ function Invoke-WinWardenRepair_CreateRestorePoint {
 function Invoke-WinWardenRepair_FlushDns {
     param($Item)
     Clear-DnsClientCache
+    return 'DNS cache cleared.'
+}
+
+function Invoke-WinWardenRepair_RenewIp {
+    param($Item)
     Invoke-WinWardenNative -FilePath 'ipconfig.exe' -Arguments '/release' -AllowedExitCodes 0, 1 | Out-Null
     Invoke-WinWardenNative -FilePath 'ipconfig.exe' -Arguments '/renew' -AllowedExitCodes 0, 1 | Out-Null
-    return 'DNS cache cleared and DHCP leases renewed.'
+    Clear-DnsClientCache
+    return 'DHCP leases released and renewed.'
 }
 
 function Invoke-WinWardenRepair_ClearNetCaches {
@@ -201,7 +232,14 @@ function Invoke-WinWardenRepair_TimeSync {
     param($Item)
     Set-Service w32time -StartupType Manual -ErrorAction SilentlyContinue
     Start-Service w32time -ErrorAction SilentlyContinue
-    Invoke-WinWardenNative -FilePath 'w32tm.exe' -Arguments '/config', '/manualpeerlist:pool.ntp.org,0x8 time.windows.com,0x8', '/syncfromflags:manual', '/update' | Out-Null
+    # Keep a record of the configuration being replaced (w32tm /query output, written to the log).
+    try { Write-WinWardenLog -Component 'Repair' -Message ("Windows Time configuration before the change:`n" + ((& w32tm.exe /query /configuration 2>&1 | Select-Object -First 60) -join "`n")) } catch { }
+    if ((Get-WinWardenEnvironment).PartOfDomain) {
+        # Domain members must follow the domain hierarchy (Kerberos breaks with a 5-minute clock skew).
+        Invoke-WinWardenNative -FilePath 'w32tm.exe' -Arguments '/config', '/syncfromflags:domhier', '/update' | Out-Null
+    } else {
+        Invoke-WinWardenNative -FilePath 'w32tm.exe' -Arguments '/config', '/manualpeerlist:pool.ntp.org,0x8 time.windows.com,0x8', '/syncfromflags:manual', '/update' | Out-Null
+    }
     Restart-Service w32time -Force
     return (Invoke-WinWardenNative -FilePath 'w32tm.exe' -Arguments '/resync', '/force' -AllowedExitCodes 0, 1)
 }
@@ -228,6 +266,7 @@ function Invoke-WinWardenRepair_FirewallReset { param($Item) Invoke-WinWardenNat
 function Invoke-WinWardenRepair_RemoveGhostAdapters {
     param($Item)
     $ghosts = @(Get-PnpDevice -Class Net -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Unknown' })
+    if ($ghosts) { Write-WinWardenLog -Component 'Repair' -Message "Disconnected adapters to remove: $(($ghosts | ForEach-Object { $_.FriendlyName }) -join '; ')" }
     foreach ($g in $ghosts) {
         Invoke-WinWardenNative -FilePath 'pnputil.exe' -Arguments '/remove-device', $g.InstanceId -AllowedExitCodes 0, 3010 | Out-Null
         Write-WinWardenLog -Component 'Repair' -Message "Removed ghost adapter: $($g.FriendlyName)"
@@ -253,8 +292,19 @@ function Invoke-WinWardenRepair_RestoreNetworkBackup {
                 New-NetIPAddress @p | Out-Null
             }
         }
+        elseif ($a.Dhcp -eq 'Enabled') {
+            # The adapter used DHCP when the backup was taken: drop static addresses set since then.
+            $ipif = Get-NetIPInterface -InterfaceIndex $now.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
+            if ($ipif -and $ipif.Dhcp -eq 'Disabled') {
+                Get-NetIPAddress -InterfaceIndex $now.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
+                Get-NetRoute -InterfaceIndex $now.ifIndex -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
+                Set-NetIPInterface -InterfaceIndex $now.ifIndex -Dhcp Enabled -ErrorAction SilentlyContinue
+            }
+        }
+        # DnsV4/DnsV6 only hold static servers: none means the adapter got DNS automatically (DHCP).
         $dns = @($a.DnsV4) + @($a.DnsV6) | Where-Object { $_ }
         if ($dns) { Set-DnsClientServerAddress -InterfaceIndex $now.ifIndex -ServerAddresses $dns }
+        else { Set-DnsClientServerAddress -InterfaceIndex $now.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue }
     }
     foreach ($x in Get-ChildItem (Join-Path $dir.FullName 'wifi') -Filter *.xml -ErrorAction SilentlyContinue) {
         & netsh.exe wlan add profile filename="$($x.FullName)" user=all 2>&1 | Out-Null

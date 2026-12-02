@@ -1,0 +1,56 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-powershell:
+    name: Windows PowerShell 5.1 (full suite + build)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the test suite (builds dist\ and tests the single-file script too)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-WinWarden.ps1
+
+  powershell-7:
+    name: PowerShell 7 (parse + dry run)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every script parses
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($f in Get-ChildItem src, build, tests -Recurse -Filter *.ps1) {
+            $t = $null; $e = $null
+            [void][Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$t, [ref]$e)
+            if ($e) { $bad++; Write-Host "::error file=$($f.FullName),line=$($e[0].Extent.StartLineNumber)::$($e[0].Message)" }
+          }
+          if ($bad) { exit 1 }
+      - name: Build and dry-run the Balanced profile
+        shell: pwsh
+        run: |
+          ./build/Build.ps1
+          pwsh -NoProfile -File dist/WinWarden.ps1 -Profile Balanced -DryRun -NoElevate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  analyze:
+    name: PSScriptAnalyzer (report only)
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Analyze
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force -SkipPublisherCheck
+          $r = Invoke-ScriptAnalyzer -Path src -Recurse -Severity Error, Warning
+          $r | Sort-Object Severity, ScriptName, Line | Format-Table Severity, RuleName, ScriptName, Line, Message -AutoSize -Wrap
+          if (@($r | Where-Object Severity -eq 'Error').Count) { exit 1 }

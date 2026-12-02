@@ -1,5 +1,89 @@
 # Changelog
 
+## 1.1.1 - security and correctness fixes
+
+From a full code review of 1.1.0. Upgrade recommended.
+
+### Security
+- **Data folder locked down.** `%ProgramData%\WinWarden` is now owned by Administrators and readable/writable only by
+  Administrators and SYSTEM. Before, any standard user could add files and folders there (fake sessions, files in
+  `bin\`, which scheduled tasks run elevated). On the first elevated start the folder is repaired and anything a
+  standard user planted is deleted. Runs without elevation now use `%LOCALAPPDATA%\WinWarden` and never create the
+  shared folder. `WinWarden_DATA` is ignored by elevated runs (tests only).
+- **Undo never runs code from a snapshot file.** Snapshots keep data only; the code of `Exec` steps is looked up in
+  the catalog again by item id. Sessions whose files are not owned by Administrators/SYSTEM are ignored. Ad-hoc
+  changes can no longer contain `Exec` steps.
+- **Shredder:** paths are resolved once (relative to the PowerShell location, as the shredder uses them) and the
+  same absolute path is checked and deleted. Refused now: other users' profiles, `Users\Public`, `Users\Default`,
+  `ProgramData` application folders and `ProgramData\Microsoft`, known profile folders, and any path that goes
+  through a junction or symbolic link. Folders are shredded without ever following a link inside them.
+- **Self-update:** `SHA256SUMS.txt` now lists `WinWarden.cmd` too and both files are verified; file names must match
+  exactly (a line for `WinWarden.ps1.bak` no longer counts). Pre-release tags (`1.2.0-beta`) are understood.
+  The README states plainly that this verifies integrity, not authenticity (releases are not signed).
+- **Fleet:** the remote `bin` folder is locked like the local one, files are deleted before copying (an overwritten
+  file keeps its owner) and their SHA-256 is checked on the remote PC before anything runs. Progress counts the
+  de-duplicated computer list.
+- **Lockdown** no longer allows `svchost.exe` as a whole (which let DiagTrack and other telemetry services out):
+  only a list of core network/update/sign-in services is allowed. Allow rules carry a hash of the full path, so two
+  programs with the same file name no longer share a rule.
+
+### Undo and revert
+- `Exec` steps can store the previous value (`Capture`) and their `Revert` puts it back: Defender network protection
+  and PUA (including Audit mode), NetBIOS per adapter, firewall logging, Lockdown (outbound action per profile),
+  metered Wi-Fi and the Ultimate Performance plan (previous plan re-activated, the added plan deleted).
+- A step whose Apply failed is marked in the snapshot and is never "reverted".
+- When the state before a change could not be read, Undo leaves it alone and says so instead of guessing.
+- `Security.FirewallOn` is reported as "left in place" on Undo (on purpose) instead of "restored"; Revert messages
+  report what actually happened.
+- Undoing an older session that newer sessions changed the same settings in is refused unless confirmed (GUI) or
+  `-Force` (CLI). *Undo all* still goes newest first.
+- Drift checks and re-apply after Windows upgrades only consider items that were applied successfully.
+- `-Revert` accepts ad-hoc ids (`Custom.*`) that only exist in a snapshot.
+- Services: unknown start types are reported instead of written as empty; `DelayedAutostart` is cleared when the
+  restored type is not "Automatic (delayed)". Optional features show "unknown (needs administrator)" in previews.
+
+### Managed PCs and risk ratings
+- New detection of domain-joined, Microsoft Entra ID-joined and MDM-enrolled PCs (Preflight shows it). On those PCs
+  DNS provider changes and *Disable Remote Assistance* are skipped (new `"Requires": ["Unmanaged"]`).
+- `Security.RemoteAssistance` is no longer recommended (it is part of no profile by default) and warns about IT support.
+- *Fix time synchronization* follows the domain hierarchy on domain PCs and logs the configuration it replaces.
+- *Flush DNS* only flushes; releasing/renewing DHCP is a separate Moderate repair (*Renew IP address*) with warnings.
+- *Fix network discovery* is Moderate and warns about SSDP/UPnP; *Remove ghost adapters* takes a network backup first
+  and logs the adapters it removes.
+- Security audit: the Remote Desktop check passes when RDP is protected by NLA and its fix only adds NLA, so
+  *Fix all* never switches Remote Desktop off. Disabled accounts are not counted as administrators. The score shows
+  how many checks it is based on. Minimum password length is read with `secedit` (any Windows language).
+
+### Repairs, policies, cleaner
+- *Reset Windows Update* always restarts the services, and puts the first folder back if the second rename fails.
+- *Disk Cleanup* reports a timeout instead of "finished"; *winget upgrade all* saves its full output to `Reports`.
+- *Uninstall Edge* no longer deletes the Edge profile, removes the temporary `AllowUninstall` value and the stub folder.
+- *Restore network settings backup* also restores DHCP and automatic DNS; network backups keep the 5 newest only.
+- Restore points: the administrator's own `SystemRestorePointCreationFrequency` is put back instead of deleted.
+- Local Group Policy: `gpt.ini` is merged (other tools' extensions and lines are kept) instead of rewritten, and
+  per-user policies are no longer written to the machine-wide User policy file (which applied them to every account).
+- Cleaner: works for the user at the keyboard when another administrator approved the elevation, and profile paths
+  with an apostrophe no longer break it (paths are passed as data, not pasted into code).
+- Hosts blocklist: Windows Update, Defender and sign-in hosts are never blocked, duplicates and names you already
+  mapped are skipped, size is capped, and the SHA-256 of the downloaded list is recorded.
+
+### Parsing and CLI
+- Wi-Fi profiles and the metered-network state are read from XML / WinRT, the same in every Windows language.
+- Hosts inspector flags lines without a host name; one shared suspicious-command rule (`iexplore.exe` no longer
+  matches `iex`); WinWarden's own tasks are counted apart.
+- *Program internet blocker* and the Firewall center use the same undoable rules; unblocking matches the exact path
+  or rule name only (unblocking `code.exe` no longer removed the `vscode.exe` rule).
+- Relative paths (`-Config`, `-Out`, `-Export`, `-Shred`...) are made absolute before the elevated relaunch, and list
+  arguments keep commas inside paths.
+- A damaged `settings.json` is kept as `settings.corrupt-*.json` instead of being overwritten with defaults.
+- Firewall rule previews show the real action (allow/block).
+
+### Tests and docs
+- 24 new tests, mostly negative ones (planted snapshot code, failed steps, junctions, relative paths, apostrophes,
+  damaged settings, gpt.ini merge, hash list tricks, managed PCs). GitHub Actions workflow on Windows PowerShell 5.1
+  and PowerShell 7, with PSScriptAnalyzer (report only).
+- README: accurate wording for undo coverage and the catalog/update hashes, the full list of network requests.
+
 ## 1.1.0
 
 ### New

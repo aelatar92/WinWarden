@@ -6,7 +6,7 @@
     (no ternary, no null-coalescing, no pipeline chain operators).
 #>
 
-$script:WinWardenVersion = '1.1.0'
+$script:WinWardenVersion = '1.1.1'
 
 # Root of the source tree when running from src\ (dev mode). In the compiled build this
 # is the folder that holds WinWarden.ps1, and resources come from $script:WinWardenEmbedded instead.
@@ -15,19 +15,120 @@ if (-not $script:WinWardenRoot) { $script:WinWardenRoot = Split-Path -Parent $PS
 # Embedded resources (filled by build\Build.ps1). Key = relative path, value = base64 UTF-8 text.
 if (-not $script:WinWardenEmbedded) { $script:WinWardenEmbedded = @{} }
 
-function Get-WinWardenDataPath {
-    <# Returns (and creates) the machine-wide data folder, or one of its sub folders. #>
-    param([ValidateSet('', 'Sessions', 'Logs', 'Reports', 'Backups')][string]$Child = '')
+#region Data folder and its permissions ------------------------------------------------------------
+# Elevated runs keep their state in %ProgramData%\WinWarden, which is locked to Administrators and
+# SYSTEM: sessions and snapshots drive Undo, and bin\ holds scripts that scheduled tasks run elevated.
+# Anything in there owned by another account was planted by a standard user and is never trusted.
+$script:WinWardenTrustedOwners = @('S-1-5-32-544', 'S-1-5-18', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+$script:WinWardenDataRootReady = $null
+
+function Protect-WinWardenFolder {
+    <# Owner = Administrators, inheritance removed: only Administrators and SYSTEM may read/write. #>
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-WinWardenAdmin)) { return }   # a standard user cannot (and need not) lock its own folders
+    & takeown.exe /F $Path /A 2>&1 | Out-Null
+    & icacls.exe $Path /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q 2>&1 | Out-Null
+}
+
+function Get-WinWardenItemOwner {
+    param([Parameter(Mandatory)][string]$Path)
+    try { return (Get-Acl -LiteralPath $Path -ErrorAction Stop).GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { return $null }
+}
+
+function Test-WinWardenTrustedItem {
+    <# True when the file or folder is owned by Administrators, SYSTEM or TrustedInstaller. #>
+    param([Parameter(Mandatory)][string]$Path)
+    return ((Get-WinWardenItemOwner -Path $Path) -in $script:WinWardenTrustedOwners)
+}
+
+function Test-WinWardenFolderLocked {
+    <# The folder is owned by a trusted account and grants nothing to anyone else. #>
+    param([Parameter(Mandatory)][string]$Path)
+    try {
+        $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+        if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $script:WinWardenTrustedOwners) { return $false }
+        if (-not $acl.AreAccessRulesProtected) { return $false }
+        foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+            if ($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -notin $script:WinWardenTrustedOwners) { return $false }
+        }
+        return $true
+    } catch { return $false }
+}
+
+function Initialize-WinWardenDataRoot {
+    <#
+        Elevated runs only. Creates the data folder locked down, or repairs one that is not: an
+        older version (or a standard user who created the folder first) may have left it writable.
+        Items a standard user planted there are deleted (sessions, scripts, settings) so they can
+        never be read back as trusted input. Logs are left alone: nothing reads them as input.
+    #>
+    param([Parameter(Mandatory)][string]$Root)
+    if (-not (Test-Path -LiteralPath $Root)) {
+        New-Item -ItemType Directory -Path $Root -Force | Out-Null
+        Protect-WinWardenFolder -Path $Root
+        return
+    }
+    if (Test-WinWardenFolderLocked -Path $Root) { return }
+    Protect-WinWardenFolder -Path $Root
+    $removed = 0
+    foreach ($child in Get-ChildItem -LiteralPath $Root -Force -ErrorAction SilentlyContinue) {
+        if ($child.PSIsContainer -and -not (Test-WinWardenTrustedItem -Path $child.FullName)) {
+            if ($child.Name -eq 'Logs') { Protect-WinWardenFolder -Path $child.FullName; continue }
+            Remove-Item -LiteralPath $child.FullName -Recurse -Force -ErrorAction SilentlyContinue; $removed++; continue
+        }
+        if ($child.PSIsContainer) {
+            # Re-apply inheritance from the now locked root, then drop anything owned by someone else.
+            & icacls.exe $child.FullName /reset /T /C /Q 2>&1 | Out-Null
+            if ($child.Name -eq 'Logs') { continue }
+            foreach ($d in Get-ChildItem -LiteralPath $child.FullName -Recurse -Force -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.Length } -Descending) {
+                if ((Test-Path -LiteralPath $d.FullName) -and -not (Test-WinWardenTrustedItem -Path $d.FullName)) {
+                    Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue; $removed++
+                }
+            }
+        } elseif (-not (Test-WinWardenTrustedItem -Path $child.FullName)) {
+            Remove-Item -LiteralPath $child.FullName -Force -ErrorAction SilentlyContinue; $removed++
+        }
+    }
+    $script:WinWardenDataRootRepaired = $removed
+}
+
+function Get-WinWardenDataRoot {
+    <#
+        Elevated: %ProgramData%\WinWarden (locked down on first use in this process).
+        Not elevated: %LOCALAPPDATA%\WinWarden, so a standard run never creates the shared folder
+        (whoever creates it first would own it). WinWarden_DATA is honoured only for tests or when
+        not elevated: an elevated process inherits the user's environment, which the user controls.
+    #>
+    if ($script:WinWardenDataRootReady) { return $script:WinWardenDataRootReady }
+    $admin = Test-WinWardenAdmin
     $base = $env:WinWarden_DATA
-    if ([string]::IsNullOrWhiteSpace($base)) {
-        $pd = $env:ProgramData
+    if (-not [string]::IsNullOrWhiteSpace($base) -and ($script:WinWardenTestMode -or -not $admin)) {
+        if (-not (Test-Path -LiteralPath $base)) { New-Item -ItemType Directory -Path $base -Force | Out-Null }
+        $script:WinWardenDataRootReady = $base
+        return $base
+    }
+    if ($admin) {
+        $pd = [Environment]::GetFolderPath('CommonApplicationData')
         if ([string]::IsNullOrWhiteSpace($pd)) { $pd = 'C:\ProgramData' }
         $base = Join-Path $pd 'WinWarden'
+        Initialize-WinWardenDataRoot -Root $base
+    } else {
+        $base = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'WinWarden'
+        if (-not (Test-Path -LiteralPath $base)) { New-Item -ItemType Directory -Path $base -Force | Out-Null }
     }
+    $script:WinWardenDataRootReady = $base
+    return $base
+}
+
+function Get-WinWardenDataPath {
+    <# Returns (and creates) the data folder, or one of its sub folders. #>
+    param([ValidateSet('', 'Sessions', 'Logs', 'Reports', 'Backups')][string]$Child = '')
+    $base = Get-WinWardenDataRoot
     $path = if ($Child) { Join-Path $base $Child } else { $base }
     if (-not (Test-Path -LiteralPath $path)) { New-Item -ItemType Directory -Path $path -Force | Out-Null }
     return $path
 }
+#endregion
 
 function Get-WinWardenResource {
     <# Reads a text resource (catalog JSON, XAML, C#) from the embedded table or from disk. #>
@@ -92,6 +193,27 @@ function Get-WinWardenSystemInfo {
     return $script:WinWardenSysInfo
 }
 
+function Get-WinWardenEnvironment {
+    <#
+        Whether this PC is managed by an organisation: joined to an Active Directory domain, joined to
+        Microsoft Entra ID, or enrolled in MDM (Intune and similar). Items marked "Requires": ["Unmanaged"]
+        (DNS changes, disabling Remote Assistance...) are skipped there: they would cut off IT support,
+        internal name resolution or policies the organisation relies on.
+    #>
+    if ($script:WinWardenEnvironment) { return $script:WinWardenEnvironment }
+    $domain = $false; $domainName = $null
+    try { $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop; $domain = [bool]$cs.PartOfDomain; if ($domain) { $domainName = [string]$cs.Domain } } catch { }
+    $entra = @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\CloudDomainJoin\JoinInfo' -ErrorAction SilentlyContinue).Count -gt 0
+    $mdm = $false
+    foreach ($k in Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Enrollments' -ErrorAction SilentlyContinue) {
+        $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+        if ($p -and $p.ProviderID -and $p.UPN -and $p.EnrollmentState -eq 1) { $mdm = $true; break }
+    }
+    $why = @(); if ($domain) { $why += "domain $domainName" }; if ($entra) { $why += 'Microsoft Entra ID' }; if ($mdm) { $why += 'MDM' }
+    $script:WinWardenEnvironment = [pscustomobject]@{ PartOfDomain = $domain; Domain = $domainName; EntraJoined = $entra; MdmEnrolled = $mdm; Managed = ($domain -or $entra -or $mdm); Reason = ($why -join ', ') }
+    return $script:WinWardenEnvironment
+}
+
 function ConvertTo-WinWardenRegistryPath {
     <#
         Normalises 'HKCU:\X', 'HKLM:\X', 'HKEY_LOCAL_MACHINE\X' to a provider path 'Registry::HKEY_...\X'.
@@ -127,11 +249,16 @@ function Test-WinWardenBuildSupported {
                 'Chrome'    { if (-not (Test-WinWardenAppInstalled 'chrome.exe')) { return 'Google Chrome is not installed' } }
                 'Brave'     { if (-not (Test-WinWardenAppInstalled 'brave.exe')) { return 'Brave is not installed' } }
                 'WiFi'      { if (-not (Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.NdisPhysicalMedium -eq 9 })) { return 'No Wi-Fi adapter' } }
+                'Unmanaged' { $env = Get-WinWardenEnvironment; if ($env.Managed) { return "Skipped on a managed PC ($($env.Reason)): it would interfere with your organisation's network or support" } }
             }
         }
     }
     return $null
 }
+
+# Commands that hide what they run or start a script host: used to flag scheduled tasks (Managers, Tools).
+# Word boundaries matter: 'iexplore.exe' must not match 'iex'.
+$script:WinWardenSuspiciousCommand = '(?i)-enc(odedcommand)?\s|frombase64string|\biex\b|invoke-expression|\bmshta(\.exe)?\b|\bwscript(\.exe)?\b|\bregsvr32(\.exe)?\b'
 
 function New-WinWardenId {
     <# Session id: sortable timestamp plus a short random suffix. #>
@@ -176,7 +303,15 @@ function Get-WinWardenSettings {
     # Read every time (tiny file): the GUI and its background runspace must see the same values.
     $f = Join-Path (Get-WinWardenDataPath) 'settings.json'
     $h = @{}
-    if (Test-Path -LiteralPath $f) { try { foreach ($p in (Read-WinWardenJson -Path $f).PSObject.Properties) { $h[$p.Name] = $p.Value } } catch { } }
+    if (Test-Path -LiteralPath $f) {
+        try { foreach ($p in (Read-WinWardenJson -Path $f).PSObject.Properties) { $h[$p.Name] = $p.Value } }
+        catch {
+            # Keep the damaged file: the next Set-WinWardenSetting would otherwise overwrite it with defaults.
+            $bad = Join-Path (Split-Path -Parent $f) ('settings.corrupt-' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.json')
+            try { Move-Item -LiteralPath $f -Destination $bad -Force -ErrorAction Stop } catch { }
+            Write-WinWardenLog -Component 'Settings' -Level WARN -Message "settings.json could not be read ($($_.Exception.Message)); it was saved as $(Split-Path -Leaf $bad) and defaults are used."
+        }
+    }
     return $h
 }
 function Get-WinWardenSetting {

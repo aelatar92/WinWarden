@@ -13,46 +13,75 @@ function Get-WinWardenChromiumProfiles {
     return @(Get-ChildItem -LiteralPath $UserData -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' } | ForEach-Object { $_.FullName })
 }
 
+function Get-WinWardenCleanUser {
+    <#
+        The person at the keyboard. WinWarden runs elevated, and when an administrator approves the UAC
+        prompt with another account, this process's %LOCALAPPDATA% and HKCU belong to that account, not
+        to the user whose traces should be cleaned. The owner of Explorer in this session is that user.
+    #>
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $self = [pscustomobject]@{ Sid = $me; Profile = $env:USERPROFILE; Local = $env:LOCALAPPDATA; Roaming = $env:APPDATA; Hkcu = 'HKCU:'; Other = $false }
+    try {
+        $sess = (Get-Process -Id $PID).SessionId
+        $ex = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" -ErrorAction Stop | Where-Object { $_.SessionId -eq $sess } | Select-Object -First 1
+        if (-not $ex) { return $self }
+        $sid = (Invoke-CimMethod -InputObject $ex -MethodName GetOwnerSid -ErrorAction Stop).Sid
+        if (-not $sid -or $sid -eq $me) { return $self }
+        $prof = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction Stop).ProfileImagePath
+        if (-not $prof -or -not (Test-Path -LiteralPath "Registry::HKEY_USERS\$sid")) { return $self }
+        # Shell folders of that user (they can be redirected), with the default layout as fallback.
+        $sf = Get-ItemProperty "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders" -ErrorAction SilentlyContinue
+        $local = if ($sf -and $sf.'Local AppData') { $sf.'Local AppData' } else { Join-Path $prof 'AppData\Local' }
+        $roam = if ($sf -and $sf.AppData) { $sf.AppData } else { Join-Path $prof 'AppData\Roaming' }
+        return [pscustomobject]@{ Sid = $sid; Profile = $prof; Local = $local; Roaming = $roam; Hkcu = "Registry::HKEY_USERS\$sid"; Other = $true }
+    } catch { return $self }
+}
+
 function Get-WinWardenCleanTargets {
     <#
-        Target definitions. Paths = scriptblock returning files/folders to delete (folders are emptied, not removed).
-        Registry = registry keys whose values are cleared. Custom = scriptblock doing the work (returns count).
+        Target definitions. Paths = scriptblock called with the target's Arg, returning files/folders to delete
+        (folders are emptied, not removed). Paths are passed as data, never pasted into code, so any character
+        in a profile path is safe. Registry = keys whose values are cleared. Custom = scriptblock doing the work.
     #>
-    $la = $env:LOCALAPPDATA; $ad = $env:APPDATA
+    param($User = (Get-WinWardenCleanUser))
+    $la = $User.Local; $ad = $User.Roaming; $hk = $User.Hkcu
     $chromium = @(
         @{ Key = 'Edge'; Name = 'Microsoft Edge'; Process = 'msedge'; Data = Join-Path $la 'Microsoft\Edge\User Data' },
         @{ Key = 'Chrome'; Name = 'Google Chrome'; Process = 'chrome'; Data = Join-Path $la 'Google\Chrome\User Data' },
         @{ Key = 'Brave'; Name = 'Brave'; Process = 'brave'; Data = Join-Path $la 'BraveSoftware\Brave-Browser\User Data' }
     )
+    $sub = { param($a) foreach ($p in Get-WinWardenChromiumProfiles $a.Root) { foreach ($n in $a.Names) { Join-Path $p $n } } }
+    $children = { param($a) Get-ChildItem -LiteralPath $a.Root -Directory -ErrorAction SilentlyContinue | ForEach-Object { foreach ($n in $a.Names) { Join-Path $_.FullName $n } } }
+    $files = { param($a) Get-ChildItem -LiteralPath $a.Root -File -Filter $a.Filter -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } }
+    $list = { param($a) $a }
     $t = New-Object System.Collections.Generic.List[object]
     foreach ($b in $chromium) {
-        $data = $b.Data
         $t.Add(@{ Id = "Browser.$($b.Key).Cache"; Group = 'Browsers'; Name = "$($b.Name): cache"; Process = $b.Process; Note = 'Pages load slower once.'
-                Paths = [scriptblock]::Create("foreach (`$p in Get-WinWardenChromiumProfiles '$data') { Join-Path `$p 'Cache'; Join-Path `$p 'Code Cache'; Join-Path `$p 'GPUCache' }") })
+                Paths = $sub; Arg = @{ Root = $b.Data; Names = @('Cache', 'Code Cache', 'GPUCache') } })
         $t.Add(@{ Id = "Browser.$($b.Key).Cookies"; Group = 'Browsers'; Name = "$($b.Name): cookies"; Process = $b.Process; Note = 'You will be signed out of websites.'
-                Paths = [scriptblock]::Create("foreach (`$p in Get-WinWardenChromiumProfiles '$data') { Join-Path `$p 'Network\Cookies'; Join-Path `$p 'Network\Cookies-journal' }") })
+                Paths = $sub; Arg = @{ Root = $b.Data; Names = @('Network\Cookies', 'Network\Cookies-journal') } })
         $t.Add(@{ Id = "Browser.$($b.Key).History"; Group = 'Browsers'; Name = "$($b.Name): browsing history"; Process = $b.Process; Note = 'Bookmarks and passwords are kept.'
-                Paths = [scriptblock]::Create("foreach (`$p in Get-WinWardenChromiumProfiles '$data') { Join-Path `$p 'History'; Join-Path `$p 'History-journal'; Join-Path `$p 'Visited Links'; Join-Path `$p 'Top Sites' }") })
+                Paths = $sub; Arg = @{ Root = $b.Data; Names = @('History', 'History-journal', 'Visited Links', 'Top Sites') } })
     }
-    $ffRoam = Join-Path $ad 'Mozilla\Firefox\Profiles'; $ffLocal = Join-Path $la 'Mozilla\Firefox\Profiles'
     $t.Add(@{ Id = 'Browser.Firefox.Cache'; Group = 'Browsers'; Name = 'Firefox: cache'; Process = 'firefox'; Note = 'Pages load slower once.'
-            Paths = [scriptblock]::Create("Get-ChildItem -LiteralPath '$ffLocal' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path `$_.FullName 'cache2' }") })
+            Paths = $children; Arg = @{ Root = (Join-Path $la 'Mozilla\Firefox\Profiles'); Names = @('cache2') } })
     $t.Add(@{ Id = 'Browser.Firefox.Cookies'; Group = 'Browsers'; Name = 'Firefox: cookies'; Process = 'firefox'; Note = 'You will be signed out of websites. (Firefox history is kept: it shares a file with bookmarks.)'
-            Paths = [scriptblock]::Create("Get-ChildItem -LiteralPath '$ffRoam' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path `$_.FullName 'cookies.sqlite'; Join-Path `$_.FullName 'cookies.sqlite-wal' }") })
+            Paths = $children; Arg = @{ Root = (Join-Path $ad 'Mozilla\Firefox\Profiles'); Names = @('cookies.sqlite', 'cookies.sqlite-wal') } })
 
     $t.Add(@{ Id = 'Win.Recent'; Group = 'Windows'; Name = 'Recent files list'; Note = 'Clears Quick access / Start recent items (not the files themselves).'
-            Paths = [scriptblock]::Create("Get-ChildItem -LiteralPath '$(Join-Path $ad 'Microsoft\Windows\Recent')' -File -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object { `$_.FullName }") })
+            Paths = $files; Arg = @{ Root = (Join-Path $ad 'Microsoft\Windows\Recent'); Filter = '*.lnk' } })
     $t.Add(@{ Id = 'Win.JumpLists'; Group = 'Windows'; Name = 'Jump lists'; Note = 'Taskbar right-click recent lists are emptied (pinned items too).'
-            Paths = [scriptblock]::Create("Join-Path '$ad' 'Microsoft\Windows\Recent\AutomaticDestinations'; Join-Path '$ad' 'Microsoft\Windows\Recent\CustomDestinations'") })
-    $t.Add(@{ Id = 'Win.RunHistory'; Group = 'Windows'; Name = 'Run dialog history'; Registry = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU') })
-    $t.Add(@{ Id = 'Win.TypedPaths'; Group = 'Windows'; Name = 'File Explorer address bar history'; Registry = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\TypedPaths') })
-    $t.Add(@{ Id = 'Win.SearchHistory'; Group = 'Windows'; Name = 'File Explorer search history'; Registry = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\WordWheelQuery') })
+            Paths = $list; Arg = @((Join-Path $ad 'Microsoft\Windows\Recent\AutomaticDestinations'), (Join-Path $ad 'Microsoft\Windows\Recent\CustomDestinations')) })
+    $t.Add(@{ Id = 'Win.RunHistory'; Group = 'Windows'; Name = 'Run dialog history'; Registry = @("$hk\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU") })
+    $t.Add(@{ Id = 'Win.TypedPaths'; Group = 'Windows'; Name = 'File Explorer address bar history'; Registry = @("$hk\Software\Microsoft\Windows\CurrentVersion\Explorer\TypedPaths") })
+    $t.Add(@{ Id = 'Win.SearchHistory'; Group = 'Windows'; Name = 'File Explorer search history'; Registry = @("$hk\Software\Microsoft\Windows\CurrentVersion\Explorer\WordWheelQuery") })
     $t.Add(@{ Id = 'Win.Clipboard'; Group = 'Windows'; Name = 'Clipboard history (Win+V)'; Note = 'Pinned clipboard items are kept.'
             Custom = { try { [Windows.ApplicationModel.DataTransfer.Clipboard, Windows.ApplicationModel.DataTransfer, ContentType = WindowsRuntime] | Out-Null; [void][Windows.ApplicationModel.DataTransfer.Clipboard]::ClearHistory(); 1 } catch { 0 } } })
     $t.Add(@{ Id = 'Win.Thumbnails'; Group = 'Windows'; Name = 'Thumbnail cache'; Note = 'Thumbnails are rebuilt when folders are opened. Files in use are skipped.'
-            Paths = [scriptblock]::Create("Get-ChildItem -LiteralPath '$(Join-Path $la 'Microsoft\Windows\Explorer')' -File -Filter 'thumbcache_*.db' -ErrorAction SilentlyContinue | ForEach-Object { `$_.FullName }") })
+            Paths = $files; Arg = @{ Root = (Join-Path $la 'Microsoft\Windows\Explorer'); Filter = 'thumbcache_*.db' } })
+    $pd = [Environment]::GetFolderPath('CommonApplicationData')
     $t.Add(@{ Id = 'Win.ErrorReports'; Group = 'Windows'; Name = 'Windows error report archive'; Note = 'Crash reports already processed by Windows.'
-            Paths = [scriptblock]::Create("Join-Path '$env:ProgramData' 'Microsoft\Windows\WER\ReportArchive'; Join-Path '$env:ProgramData' 'Microsoft\Windows\WER\ReportQueue'; Join-Path '$la' 'Microsoft\Windows\WER\ReportArchive'") })
+            Paths = $list; Arg = @((Join-Path $pd 'Microsoft\Windows\WER\ReportArchive'), (Join-Path $pd 'Microsoft\Windows\WER\ReportQueue'), (Join-Path $la 'Microsoft\Windows\WER\ReportArchive')) })
     $t.Add(@{ Id = 'Win.DnsCache'; Group = 'Windows'; Name = 'DNS cache'; Note = 'The list of recently visited host names.'
             Custom = { $n = @(Get-DnsClientCache -ErrorAction SilentlyContinue).Count; Clear-DnsClientCache -ErrorAction SilentlyContinue; $n } })
     $t.Add(@{ Id = 'Win.RecycleBin'; Group = 'Windows'; Name = 'Recycle Bin'; Note = 'Deleted files can no longer be restored.'
@@ -60,13 +89,42 @@ function Get-WinWardenCleanTargets {
     return $t.ToArray()
 }
 
+function Get-WinWardenTargetPaths {
+    param([Parameter(Mandatory)]$Target)
+    return @(& $Target.Paths $Target.Arg)
+}
+
+function Test-WinWardenLinkItem {
+    <# Junctions and symbolic links (cloud placeholders such as OneDrive files are not links). #>
+    param($Item)
+    return [bool]($Item -and ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $Item.LinkType -in 'Junction', 'SymbolicLink')
+}
+
+function Get-WinWardenTreeFiles {
+    <# Files under a folder, never following junctions or symbolic links. #>
+    param([Parameter(Mandatory)][string]$Dir)
+    foreach ($c in Get-ChildItem -LiteralPath $Dir -Force -ErrorAction SilentlyContinue) {
+        if (Test-WinWardenLinkItem $c) { continue }
+        if ($c.PSIsContainer) { Get-WinWardenTreeFiles -Dir $c.FullName } else { $c }
+    }
+}
+
+function Get-WinWardenTreeDirs {
+    param([Parameter(Mandatory)][string]$Dir)
+    foreach ($c in Get-ChildItem -LiteralPath $Dir -Directory -Force -ErrorAction SilentlyContinue) {
+        if (Test-WinWardenLinkItem $c) { continue }
+        $c; Get-WinWardenTreeDirs -Dir $c.FullName
+    }
+}
+
 function Get-WinWardenPathFiles {
-    <# Expands a list of files/folders to existing files (folders recursively). #>
+    <# Expands a list of files/folders to existing files (folders recursively). Links are never followed. #>
     param([string[]]$Paths)
     foreach ($p in $Paths) {
         if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }
         $i = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
-        if ($i.PSIsContainer) { Get-ChildItem -LiteralPath $p -Recurse -File -Force -ErrorAction SilentlyContinue }
+        if (-not $i -or (Test-WinWardenLinkItem $i)) { continue }
+        if ($i.PSIsContainer) { Get-WinWardenTreeFiles -Dir $i.FullName }
         else { $i }
     }
 }
@@ -78,7 +136,7 @@ function Measure-WinWardenCleanTarget {
     if ($Target.Process -and (Get-Process -Name $Target.Process -ErrorAction SilentlyContinue)) { $blocked = "Close $($Target.Process) first" }
     $items = 0; $bytes = 0L
     if ($Target.Paths) {
-        foreach ($f in Get-WinWardenPathFiles -Paths @(& $Target.Paths)) { $items++; $bytes += $f.Length }
+        foreach ($f in Get-WinWardenPathFiles -Paths (Get-WinWardenTargetPaths -Target $Target)) { $items++; $bytes += $f.Length }
     } elseif ($Target.Registry) {
         foreach ($k in $Target.Registry) { $p = Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue; if ($p) { $items += @($p.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' }).Count } }
     } else { $items = -1 }   # custom targets cannot be measured in advance
@@ -95,8 +153,8 @@ function Clear-WinWardenPaths {
     }
     foreach ($p in $Paths) {
         if ($p -and (Test-Path -LiteralPath $p -PathType Container)) {
-            Get-ChildItem -LiteralPath $p -Recurse -Directory -Force -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.Length } -Descending |
-                Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue) } | Remove-Item -Force -ErrorAction SilentlyContinue
+            Get-WinWardenTreeDirs -Dir $p | Sort-Object { $_.FullName.Length } -Descending |
+                Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue) } | ForEach-Object { try { [IO.Directory]::Delete($_.FullName, $false) } catch { } }
         }
     }
     return [pscustomobject]@{ Removed = $removed; Bytes = $bytes; Skipped = $skipped }
@@ -121,7 +179,7 @@ function Invoke-WinWardenClean {
         }
         $removed = 0; $bytes = 0L; $detail = ''
         try {
-            if ($t.Paths) { $r = Clear-WinWardenPaths -Paths @(& $t.Paths); $removed = $r.Removed; $bytes = $r.Bytes; if ($r.Skipped) { $detail = "$($r.Skipped) file(s) in use were skipped" } }
+            if ($t.Paths) { $r = Clear-WinWardenPaths -Paths (Get-WinWardenTargetPaths -Target $t); $removed = $r.Removed; $bytes = $r.Bytes; if ($r.Skipped) { $detail = "$($r.Skipped) file(s) in use were skipped" } }
             elseif ($t.Registry) {
                 foreach ($k in $t.Registry) {
                     $p = Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue
@@ -141,32 +199,90 @@ function Invoke-WinWardenClean {
     return $results
 }
 
+function Resolve-WinWardenShredPath {
+    <#
+        One absolute path, resolved exactly once against the PowerShell location (relative paths), and
+        used for both the safety check and the deletion. Only local drive paths are accepted.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    if ($full -notmatch '^[A-Za-z]:\\') { throw "Only files on a local drive can be shredded: $Path" }
+    return [IO.Path]::GetFullPath($full).TrimEnd('\')
+}
+
 function Test-WinWardenShredAllowed {
-    <# Refuses system locations and whole profile/drive roots. #>
-    param([string]$Path)
-    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
-    $deny = @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $env:USERPROFILE, (Split-Path $env:USERPROFILE -Parent)) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') }   # drive roots are refused below
+    <#
+        Refuses system locations, other users' data, shared folders, whole profile/known folders, and any
+        path that goes through a junction or symbolic link (it could point anywhere). Relative paths are
+        resolved like Resolve-WinWardenShredPath does, i.e. exactly as the shredder will.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+    try { $full = Resolve-WinWardenShredPath -Path $Path } catch { return $false }
     if ($full -match '^[A-Za-z]:$') { return $false }
-    foreach ($d in $deny) {
-        if ($full -ieq $d) { return $false }
-        if ($d -notin @($env:USERPROFILE, (Split-Path $env:USERPROFILE -Parent), $env:ProgramData) -and $full.StartsWith($d + '\', [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    $under = { param($p, $root) [bool]($root -and ($p -ieq $root.TrimEnd('\') -or $p.StartsWith($root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase))) }
+    # 1) System and program folders, entirely.
+    foreach ($d in @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432, (Join-Path $env:SystemDrive 'Recovery'), (Join-Path $env:SystemDrive '$Recycle.Bin'), (Join-Path $env:SystemDrive 'System Volume Information'))) {
+        if (& $under $full $d) { return $false }
+    }
+    # 2) ProgramData: itself, any application's whole folder, and Microsoft's data entirely.
+    $pd = [Environment]::GetFolderPath('CommonApplicationData').TrimEnd('\')
+    if ($full -ieq $pd -or (Split-Path -Parent $full) -ieq $pd -or (& $under $full (Join-Path $pd 'Microsoft'))) { return $false }
+    # 3) Profiles: the Users folder, every profile root, Public and Default, and other users' data.
+    $profRoot = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -ErrorAction SilentlyContinue).ProfilesDirectory
+    $profRoot = if ($profRoot) { [Environment]::ExpandEnvironmentVariables($profRoot).TrimEnd('\') } else { Split-Path -Parent $env:USERPROFILE }
+    if ($full -ieq $profRoot) { return $false }
+    $mine = @(@($env:USERPROFILE, (Get-WinWardenCleanUser).Profile) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') } | Select-Object -Unique)
+    if (& $under $full $profRoot) {
+        if (-not @($mine | Where-Object { & $under $full $_ }).Count) { return $false }   # Public, Default or another user
+        foreach ($m in $mine) {
+            if ($full -ieq $m) { return $false }
+            foreach ($k in 'AppData', 'AppData\Local', 'AppData\Roaming', 'AppData\LocalLow', 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos', 'OneDrive', 'Favorites', 'Contacts', 'Saved Games', 'Searches', 'Links') {
+                if ($full -ieq (Join-Path $m $k)) { return $false }
+            }
+        }
+    }
+    foreach ($k in 'Desktop', 'MyDocuments', 'UserProfile', 'ApplicationData', 'LocalApplicationData', 'MyPictures', 'MyMusic', 'MyVideos') {
+        $kf = [Environment]::GetFolderPath($k)
+        if ($kf -and $full -ieq $kf.TrimEnd('\')) { return $false }
+    }
+    # 4) No junction or symbolic link on the way: the checks above would be about the wrong place.
+    $cur = $full
+    while ($cur -and $cur -notmatch '^[A-Za-z]:\\?$') {
+        if (Test-WinWardenLinkItem (Get-Item -LiteralPath $cur -Force -ErrorAction SilentlyContinue)) { return $false }
+        $cur = Split-Path -Parent $cur
     }
     return $true
+}
+
+function Remove-WinWardenEmptyTree {
+    <# Removes a folder after its files were shredded: links inside are removed as links, never followed. #>
+    param([Parameter(Mandatory)][string]$Dir)
+    foreach ($c in Get-ChildItem -LiteralPath $Dir -Force -ErrorAction SilentlyContinue) {
+        if (Test-WinWardenLinkItem $c) {
+            try { if ($c.PSIsContainer) { [IO.Directory]::Delete($c.FullName, $false) } else { [IO.File]::Delete($c.FullName) } } catch { }
+        } elseif ($c.PSIsContainer) { Remove-WinWardenEmptyTree -Dir $c.FullName }
+    }
+    try { [IO.Directory]::Delete($Dir, $false) } catch { }
 }
 
 function Remove-WinWardenSecureFile {
     <#
         Overwrites file contents with random data (-Passes times), renames the file to a random name, then deletes it.
-        Folders are processed recursively. NOTE: on SSDs (wear levelling, TRIM) and on copy-on-write or cloud-synced
-        folders, old copies may survive - full-disk encryption is the reliable protection there.
+        Folders are processed recursively (links inside are not followed). NOTE: on SSDs (wear levelling, TRIM) and on
+        copy-on-write or cloud-synced folders, old copies may survive - full-disk encryption is the reliable protection there.
     #>
     param([Parameter(Mandatory)][string[]]$Path, [ValidateRange(1, 7)][int]$Passes = 1)
+    # Every path is resolved and checked before anything is touched, and the resolved path is what gets deleted.
+    $resolved = foreach ($p in $Path) {
+        $full = Resolve-WinWardenShredPath -Path $p
+        if (-not (Test-WinWardenShredAllowed -Path $full)) { throw "Refusing to shred a protected location: $full" }
+        $full
+    }
     $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
     $buf = New-Object byte[] 1048576
     $done = 0; $failed = @()
-    foreach ($p in $Path) {
+    foreach ($p in @($resolved)) {
         if (-not (Test-Path -LiteralPath $p)) { $failed += "$p (not found)"; continue }
-        if (-not (Test-WinWardenShredAllowed -Path $p)) { throw "Refusing to shred a system or profile root: $p" }
         $files = @(Get-WinWardenPathFiles -Paths @($p))
         foreach ($f in $files) {
             try {
@@ -187,7 +303,7 @@ function Remove-WinWardenSecureFile {
                 $done++
             } catch { $failed += "$($f.FullName) ($($_.Exception.Message))" }
         }
-        if ((Test-Path -LiteralPath $p -PathType Container)) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $p -PathType Container) { Remove-WinWardenEmptyTree -Dir $p }
     }
     $rng.Dispose()
     Write-WinWardenLog -Component 'Shredder' -Level $(if ($failed) { 'WARN' } else { 'OK' }) -Message "Shredded $done file(s)$(if ($failed) { "; failed: $($failed -join '; ')" })."

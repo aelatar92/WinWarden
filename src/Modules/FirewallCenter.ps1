@@ -108,16 +108,25 @@ function Remove-WinWardenFirewallRule {
 }
 
 #region Lockdown -------------------------------------------------------------------------------
+# Windows services (they all run in svchost.exe) that keep the PC working in Lockdown. svchost as a whole is
+# NOT allowed: telemetry (DiagTrack), Delivery Optimization peers and similar services stay blocked.
+$script:WinWardenLockdownServices = @(
+    'Dnscache', 'Dhcp', 'NlaSvc', 'netprofm', 'iphlpsvc', 'WinHttpAutoProxySvc', 'W32Time', 'LanmanWorkstation',
+    'wuauserv', 'UsoSvc', 'BITS', 'WaaSMedicSvc', 'CryptSvc', 'WpnService', 'wlidsvc', 'TokenBroker',
+    'InstallService', 'ClipSVC', 'LicenseManager', 'gpsvc', 'Netlogon', 'RasMan', 'IKEEXT', 'SstpSvc', 'WlanSvc', 'dot3svc')
+
 function Get-WinWardenLockdownAllowList {
-    <# Programs allowed out in Lockdown: Windows core + detected browsers + the user's own list (Settings). #>
-    $core = @("$env:SystemRoot\System32\svchost.exe", "$env:SystemRoot\System32\lsass.exe", 'System',
+    <# Programs allowed out in Lockdown: Windows core + detected browsers + the user's own list (Settings). Services: see above. #>
+    $core = @("$env:SystemRoot\System32\lsass.exe", 'System',
         "$env:SystemRoot\System32\SearchProtocolHost.exe", "$env:SystemRoot\System32\backgroundTaskHost.exe",
         "$env:ProgramFiles\Windows Defender\MsMpEng.exe")
     # Defender runs from a versioned folder under ProgramData; take the real path from its service.
     $def = (Get-CimInstance Win32_Service -Filter "Name='WinDefend'" -ErrorAction SilentlyContinue).PathName
     if ($def -match '^"?([^"]+\.exe)') { $core += $Matches[1] }
+    # Per-user installs register in the HKCU of the person signed in, not of an elevating administrator.
+    $hkcu = (Get-WinWardenCleanUser).Hkcu
     $browsers = foreach ($exe in 'msedge.exe', 'chrome.exe', 'firefox.exe', 'brave.exe') {
-        foreach ($h in 'HKLM:', 'HKCU:') { $p = (Get-ItemProperty "$h\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$exe" -ErrorAction SilentlyContinue).'(default)'; if ($p) { $p.Trim('"') } }
+        foreach ($h in 'HKLM:', $hkcu) { $p = (Get-ItemProperty "$h\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$exe" -ErrorAction SilentlyContinue).'(default)'; if ($p) { $p.Trim('"') } }
     }
     $user = @(Get-WinWardenSetting -Name LockdownAllow -Default @())
     return @(@($core) + @($browsers) + @($user) | Where-Object { $_ } | Select-Object -Unique)
@@ -132,24 +141,36 @@ function Add-WinWardenLockdownAllow {
 }
 
 function New-WinWardenLockdownRule {
-    param([string]$Program)
-    $name = "WinWarden - Lockdown allow $([IO.Path]::GetFileName($Program))"
+    <# One allow rule per program (named after the file plus a hash of the full path, so two Update.exe never share a rule) or service. #>
+    param([string]$Program, [string]$Service)
+    if ($Service) {
+        $name = "WinWarden - Lockdown allow service $Service"
+    } else {
+        $hash = [BitConverter]::ToString([Security.Cryptography.SHA1]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($Program.ToLowerInvariant()))).Replace('-', '').Substring(0, 8)
+        $name = "WinWarden - Lockdown allow $([IO.Path]::GetFileName($Program)) ($hash)"
+    }
     if (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue) { return }
     $p = @{ DisplayName = $name; Group = $script:WinWardenLockdownGroup; Direction = 'Outbound'; Action = 'Allow'; Profile = 'Any'; ErrorAction = 'SilentlyContinue' }
-    if ($Program -eq 'System') { $p.Program = 'System' } elseif (Test-Path -LiteralPath $Program -PathType Container) { return } else { $p.Program = $Program }
+    if ($Service) { $p.Program = "$env:SystemRoot\System32\svchost.exe"; $p.Service = $Service }
+    elseif ($Program -eq 'System') { $p.Program = 'System' }
+    elseif (Test-Path -LiteralPath $Program -PathType Container) { return }
+    else { $p.Program = $Program }
     New-NetFirewallRule @p | Out-Null
 }
 
 function Enable-WinWardenLockdown {
     foreach ($prog in Get-WinWardenLockdownAllowList) { New-WinWardenLockdownRule -Program $prog }
+    foreach ($svc in $script:WinWardenLockdownServices) { if (Get-Service -Name $svc -ErrorAction SilentlyContinue) { New-WinWardenLockdownRule -Service $svc } }
     Set-NetFirewallProfile -All -DefaultOutboundAction Block -ErrorAction Stop
-    Write-WinWardenLog -Component 'Firewall' -Level WARN -Message 'Lockdown ON: outbound traffic is blocked except for allowed programs.'
+    Write-WinWardenLog -Component 'Firewall' -Level WARN -Message 'Lockdown ON: outbound traffic is blocked except for allowed programs and core Windows services. VPN clients and chat apps must be added to the allow list.'
 }
 
 function Disable-WinWardenLockdown {
-    Set-NetFirewallProfile -All -DefaultOutboundAction NotConfigured -ErrorAction Stop
+    <# -Previous: DefaultOutboundAction per profile from before Lockdown (Get-WinWardenFirewallProfileValues). #>
+    param($Previous)
+    Set-WinWardenFirewallProfileValues -Property DefaultOutboundAction -Previous $Previous -Default NotConfigured
     Get-NetFirewallRule -Group $script:WinWardenLockdownGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-    Write-WinWardenLog -Component 'Firewall' -Level OK -Message 'Lockdown OFF: default outbound behaviour restored.'
+    Write-WinWardenLog -Component 'Firewall' -Level OK -Message "Lockdown OFF: outbound behaviour restored$(if ($Previous) { ' to what each profile had before' } else { ' to the Windows default' })."
 }
 
 function Test-WinWardenLockdown {

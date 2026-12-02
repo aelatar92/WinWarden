@@ -42,7 +42,11 @@ function Restore-WinWardenFirewallRuleState {
     param([Parameter(Mandatory)]$Action, [Parameter(Mandatory)]$State, [string]$UserRoot)
     if (-not $State.Exists) { Remove-NetFirewallRule -DisplayName (Get-WinWardenFirewallRuleName $Action) -ErrorAction SilentlyContinue }
 }
-function Get-WinWardenFirewallRuleDescription { param($Action) @{ Target = "Firewall rule '$(Get-WinWardenFirewallRuleName $Action)'"; New = 'present (block)' } }
+function Get-WinWardenFirewallRuleDescription {
+    param($Action)
+    $act = if ($Action.Action) { ([string]$Action.Action).ToLowerInvariant() } else { 'block' }
+    @{ Target = "Firewall rule '$(Get-WinWardenFirewallRuleName $Action)'"; New = "present ($act)" }
+}
 function Format-WinWardenFirewallRuleState { param($State) if ($State.Exists) { 'present' } else { '(absent)' } }
 #endregion
 

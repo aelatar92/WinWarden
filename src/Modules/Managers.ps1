@@ -24,7 +24,7 @@ function Get-WinWardenChangedServiceNames {
         $snap = Join-Path $s.Dir 'snapshot.json'
         if (-not (Test-Path -LiteralPath $snap)) { continue }
         foreach ($e in @(Read-WinWardenJson -Path $snap)) {
-            if ($e.Type -eq 'Service' -and $e.ItemId -notin @($s.UndoneItems)) { $names[$e.Action.Name] = $true }
+            if ($e.Type -eq 'Service' -and -not $e.Failed -and $e.ItemId -notin @($s.UndoneItems)) { $names[$e.Action.Name] = $true }
         }
     }
     return $names
@@ -103,7 +103,7 @@ function Get-WinWardenTaskList {
         if ($ThirdPartyOnly -and $ms) { continue }
         $acts = @($t.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)".Trim() }) -join ' | '
         $flag = ''
-        if ($acts -match '(?i)-enc(odedcommand)?\s|frombase64string|\biex\b|invoke-expression|mshta|wscript|regsvr32') { $flag = 'Suspicious command' }
+        if ($acts -match $script:WinWardenSuspiciousCommand) { $flag = 'Suspicious command' }
         elseif ($acts -match '\\Temp\\|\\AppData\\|\\Users\\Public\\') { $flag = 'Runs from user/temp folder' }
         [pscustomobject]@{ TaskPath = $t.TaskPath; TaskName = $t.TaskName; State = [string]$t.State; Author = [string]$t.Author; Action = $acts; Flag = $flag; Microsoft = $ms }
     }
@@ -213,18 +213,49 @@ function Get-WinWardenHostsBlocklist {
         Downloads a blocklist (default: StevenBlack unified hosts, ads + malware) and returns the new hosts
         text with the list between WinWarden markers. Nothing is written - the caller previews and saves.
     #>
-    param([string]$Url = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts', [AllowEmptyString()][string]$CurrentText)
+    param([string]$Url = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts', [AllowEmptyString()][string]$CurrentText, [string]$Content)
     if ($null -eq $CurrentText) { $CurrentText = Get-WinWardenHostsText }
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    $raw = (Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 60).Content
+    $raw = $Content
+    if (-not $raw) {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $raw = (Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 60).Content
+    }
+    if ($raw.Length -gt $script:WinWardenHostsMaxBytes) { throw "The downloaded list is too large ($([math]::Round($raw.Length / 1MB)) MB) - not used." }
+    $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($raw))).Replace('-', '')
+    $base = Remove-WinWardenHostsBlocklist -Text $CurrentText
+    # Host names the user's own hosts lines already map, so the list cannot override them.
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($l in ($base -split "`r?`n")) { $t = ($l -replace '#.*$', '').Trim(); if ($t) { foreach ($h in @($t -split '\s+' | Select-Object -Skip 1)) { [void]$seen.Add($h) } } }
     $entries = New-Object System.Collections.Generic.List[string]
+    $protected = 0
     foreach ($l in ($raw -split "`r?`n")) {
-        if ($l -match '^\s*0\.0\.0\.0\s+([A-Za-z0-9_.-]+)\s*(#.*)?$' -and $Matches[1] -ne '0.0.0.0') { $entries.Add("0.0.0.0 $($Matches[1])") }
+        # Only "0.0.0.0 host" lines: a list can block names, never redirect them to another address.
+        if ($l -notmatch '^\s*0\.0\.0\.0\s+([A-Za-z0-9_.-]+)\s*(#.*)?$' -or $Matches[1] -eq '0.0.0.0') { continue }
+        $h = $Matches[1].TrimEnd('.')
+        if (Test-WinWardenProtectedHost -HostName $h) { $protected++; continue }
+        if ($seen.Add($h)) { $entries.Add("0.0.0.0 $h") }
     }
     if ($entries.Count -lt 100) { throw "The downloaded list looks wrong ($($entries.Count) entries) - not used." }
-    $base = Remove-WinWardenHostsBlocklist -Text $CurrentText
-    $block = @($script:WinWardenBlockBegin, "# Source: $Url", "# Added: $((Get-Date).ToString('yyyy-MM-dd HH:mm')) - $($entries.Count) blocked domains") + $entries.ToArray() + @($script:WinWardenBlockEnd)
-    return [pscustomobject]@{ Text = $base + ($block -join "`r`n") + "`r`n"; Count = $entries.Count }
+    if ($entries.Count -gt $script:WinWardenHostsMaxEntries) { throw "The downloaded list has $($entries.Count) entries (limit $script:WinWardenHostsMaxEntries): a hosts file that large slows down every name lookup - not used." }
+    if ($protected) { Write-WinWardenLog -Component 'Hosts' -Level WARN -Message "$protected entr(y/ies) for Windows Update, Defender or sign-in hosts were left out of the blocklist." }
+    $block = @($script:WinWardenBlockBegin, "# Source: $Url", "# SHA-256 of the downloaded list: $sha",
+        "# Added: $((Get-Date).ToString('yyyy-MM-dd HH:mm')) - $($entries.Count) blocked domains") + $entries.ToArray() + @($script:WinWardenBlockEnd)
+    return [pscustomobject]@{ Text = $base + ($block -join "`r`n") + "`r`n"; Count = $entries.Count; Protected = $protected; Sha256 = $sha }
+}
+
+# A blocklist never blocks these (Windows Update, Defender and SmartScreen, Microsoft sign-in, certificate checks).
+$script:WinWardenProtectedHostSuffixes = @(
+    'windowsupdate.com', 'update.microsoft.com', 'delivery.mp.microsoft.com', 'download.windowsupdate.com', 'download.microsoft.com',
+    'wdcp.microsoft.com', 'wdcpalt.microsoft.com', 'wd.microsoft.com', 'smartscreen.microsoft.com', 'smartscreen-prod.microsoft.com',
+    'checkappexec.microsoft.com', 'urs.microsoft.com', 'login.microsoftonline.com', 'login.live.com', 'login.windows.net',
+    'crl.microsoft.com', 'ocsp.msocsp.com', 'msftconnecttest.com', 'msftncsi.com', 'ctldl.windowsupdate.com')
+$script:WinWardenHostsMaxEntries = 400000
+$script:WinWardenHostsMaxBytes = 40MB
+
+function Test-WinWardenProtectedHost {
+    param([Parameter(Mandatory)][string]$HostName)
+    foreach ($s in $script:WinWardenProtectedHostSuffixes) { if ($HostName -ieq $s -or $HostName.EndsWith(".$s", [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    return $false
 }
 
 function Save-WinWardenHostsText {

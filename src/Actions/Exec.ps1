@@ -3,24 +3,34 @@
 
       { "Type": "Exec", "Apply": "powercfg /hibernate off", "Revert": "powercfg /hibernate on",
         "Test": "-not (Test-Path \"$env:SystemDrive\\hiberfil.sys\")" }
-        Apply/Revert/Test are PowerShell code taken ONLY from the hash-verified catalog.
-        Exec actions are undone by running 'Revert' (no state snapshot is possible).
+        Apply/Revert/Test/Capture are PowerShell code taken ONLY from the catalog (never from a snapshot).
+        Exec actions are undone by running 'Revert', fed with the value 'Capture' returned before the change.
 
       { "Type": "AppxRemove", "Packages": ["Microsoft.Copilot*"], "Provisioned": true }
         Not reversible: removed packages are recorded so they can be reinstalled from the Store.
 #>
 
 #region Exec -----------------------------------------------------------------------------------
+# Exec code (Apply / Revert / Test / Capture) is taken from the catalog only, never from a snapshot:
+# snapshots keep data (Applied, Captured) and Undo looks the code up again by item id and action index.
+#   "Capture": optional code whose result (e.g. the previous Defender mode) is stored in the snapshot;
+#              'Revert' receives it as $Captured ($null when there is none, so Revert needs a default).
+#   "NoRevert": true -> Undo leaves the change in place on purpose (reported as 'not reverted').
 function Invoke-WinWardenCode {
-    param([Parameter(Mandatory)][string]$Code)
-    $sb = [scriptblock]::Create($Code)
+    param([Parameter(Mandatory)][string]$Code, $Captured)
+    $sb = [scriptblock]::Create("param(`$Captured)`n" + $Code)
     $global:LASTEXITCODE = 0
-    $result = & $sb
+    $result = & $sb $Captured
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "Command exited with code $LASTEXITCODE" }
     return $result
 }
 
-function Get-WinWardenExecState { param([Parameter(Mandatory)]$Action, [string]$UserRoot) [pscustomobject]@{ Applied = (Test-WinWardenExecApplied -Action $Action) } }
+function Get-WinWardenExecState {
+    param([Parameter(Mandatory)]$Action, [string]$UserRoot)
+    $captured = $null
+    if ($Action.Capture) { try { $captured = Invoke-WinWardenCode -Code $Action.Capture 2>$null } catch { $captured = $null } }
+    [pscustomobject]@{ Applied = (Test-WinWardenExecApplied -Action $Action); Captured = $captured }
+}
 function Test-WinWardenExecApplied {
     param([Parameter(Mandatory)]$Action, [string]$UserRoot)
     if (-not $Action.Test) { return $null }
@@ -29,9 +39,21 @@ function Test-WinWardenExecApplied {
 }
 function Invoke-WinWardenExecApply { param([Parameter(Mandatory)]$Action, [string]$UserRoot) Invoke-WinWardenCode -Code $Action.Apply | Out-Null }
 function Restore-WinWardenExecState {
+    <# Returns 'NotReverted' when nothing was run; the engine reports those separately. #>
     param([Parameter(Mandatory)]$Action, [Parameter(Mandatory)]$State, [string]$UserRoot)
-    # Only revert when the change was not already in place before this session.
-    if ($State.Applied -ne $true) { Invoke-WinWardenCode -Code $Action.Revert | Out-Null }
+    $label = if ($Action.Label) { $Action.Label } else { 'command' }
+    if ($Action.NoRevert) {
+        if ($Action.Revert) { Invoke-WinWardenCode -Code $Action.Revert -Captured $State.Captured | Out-Null }
+        return 'NotReverted'
+    }
+    # Already in place before the session: there is nothing to undo.
+    if ($State.Applied -eq $true) { return }
+    # The state could not be read before the change: running Revert would be a guess.
+    if ($null -eq $State.Applied -and $Action.Test) {
+        Write-WinWardenLog -Component 'Undo' -Level WARN -Message "$label : the state before the change is unknown, so it was left as it is."
+        return 'NotReverted'
+    }
+    Invoke-WinWardenCode -Code $Action.Revert -Captured $State.Captured | Out-Null
 }
 function Get-WinWardenExecDescription { param($Action) @{ Target = $(if ($Action.Label) { $Action.Label } else { 'Command' }); New = $Action.Apply } }
 function Format-WinWardenExecState { param($State) switch ($State.Applied) { $true { 'already applied' } $false { 'not applied' } default { 'unknown' } } }

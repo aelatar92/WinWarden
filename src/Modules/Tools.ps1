@@ -41,9 +41,10 @@ function Invoke-WinWardenTool_ConnectivityTest {
     Add-Step 'DNS resolution' ($null -ne $dns) $(if ($dns) { "www.microsoft.com resolved in $($sw.ElapsedMilliseconds) ms" } else { 'DNS failed - try Repairs > Flush DNS or another DNS provider.' })
     $inet = Test-Connection -ComputerName '1.1.1.1' -Count 2 -Quiet -ErrorAction SilentlyContinue
     Add-Step 'Internet (ping 1.1.1.1)' $inet $(if ($inet) { 'Reachable' } else { 'Unreachable (ISP or firewall)' })
-    $https = $false; $hd = ''
-    try { $r = Invoke-WebRequest -Uri 'http://www.msftconnecttest.com/connecttest.txt' -UseBasicParsing -TimeoutSec 8; $https = $r.Content -match 'Microsoft Connect Test'; $hd = "HTTP $($r.StatusCode)" } catch { $hd = $_.Exception.Message }
-    Add-Step 'Web access (NCSI probe)' $https $hd
+    # Windows' own connectivity probe (plain HTTP on purpose: captive portals intercept it).
+    $webOk = $false; $hd = ''
+    try { $r = Invoke-WebRequest -Uri 'http://www.msftconnecttest.com/connecttest.txt' -UseBasicParsing -TimeoutSec 8; $webOk = $r.Content -match 'Microsoft Connect Test'; $hd = "HTTP $($r.StatusCode)" } catch { $hd = $_.Exception.Message }
+    Add-Step 'Web access (NCSI probe)' $webOk $hd
     # MTU: largest unfragmented ping payload + 28 bytes of headers.
     $mtu = $null
     if ($inet) {
@@ -134,28 +135,40 @@ function Invoke-WinWardenTool_HostsInspector {
     $rows = foreach ($l in Get-Content $file -ErrorAction SilentlyContinue) {
         $t = ($l -replace '#.*$', '').Trim()
         if (-not $t) { continue }
-        $parts = $t -split '\s+'
+        $parts = @($t -split '\s+')
         $ip = $parts[0]
+        if ($parts.Count -lt 2) { [pscustomobject]@{ Host = '(none)'; Address = $ip; Assessment = 'INVALID: address without a host name' }; continue }
         foreach ($h in $parts[1..($parts.Count - 1)]) {
             $blocking = $ip -in '0.0.0.0', '127.0.0.1', '::1', '::'
             $flag = if (-not $blocking -and $h -match $sensitive) { 'SUSPICIOUS: redirects a well-known site' } elseif ($blocking -and $h -match 'update|defender|avast|kaspersky|eset|norton|mcafee|bitdefender') { 'WARNING: blocks a security/update host' } elseif ($blocking) { 'block' } else { 'redirect' }
             [pscustomobject]@{ Host = $h; Address = $ip; Assessment = $flag }
         }
     }
-    $bad = @($rows | Where-Object { $_.Assessment -match 'SUSPICIOUS|WARNING' }).Count
+    $bad = @($rows | Where-Object { $_.Assessment -match 'SUSPICIOUS|WARNING|INVALID' }).Count
     New-WinWardenToolResult -Title $Item.Title -Sections @(@{ Title = "Active entries in $file"; Rows = @($rows) }) -Summary $(if (-not $rows) { 'Hosts file has no active entries (default).' } elseif ($bad) { "$bad suspicious entr(y/ies) found." } else { "$(@($rows).Count) entr(y/ies), none suspicious." })
 }
 
 function Get-WinWardenWifiProfiles {
-    $names = (netsh.exe wlan show profiles) | Where-Object { $_ -match ':\s+(.+)$' -and $_ -match 'Profile' } | ForEach-Object { ($_ -split ':', 2)[1].Trim() }
-    foreach ($n in $names) {
-        $d = netsh.exe wlan show profile name="$n"
-        [pscustomobject]@{
-            Name           = $n
-            Authentication = (($d | Where-Object { $_ -match 'Authentication' } | Select-Object -First 1) -split ':', 2)[1].Trim()
-            AutoConnect    = (($d | Where-Object { $_ -match 'Connection mode' } | Select-Object -First 1) -split ':', 2)[1].Trim()
+    <#
+        Saved Wi-Fi profiles, read from netsh's XML export: the XML is the same in every Windows language,
+        unlike the text of 'netsh wlan show'. The export has no clear-text keys and is deleted right away.
+    #>
+    $tmp = Join-Path $env:TEMP ('ww-wlan-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    try {
+        & netsh.exe wlan export profile folder="$tmp" 2>&1 | Out-Null
+        foreach ($f in Get-ChildItem -LiteralPath $tmp -Filter *.xml -ErrorAction SilentlyContinue) {
+            try { [xml]$x = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 } catch { continue }
+            $p = $x.WLANProfile
+            if (-not $p) { continue }
+            $auth = [string]$p.MSM.security.authEncryption.authentication
+            [pscustomobject]@{
+                Name           = [string]$p.name
+                Authentication = $(if ($auth) { $auth } else { 'unknown' })
+                AutoConnect    = $(if ($p.connectionMode) { [string]$p.connectionMode } else { 'unknown' })
+            }
         }
-    }
+    } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 function Remove-WinWardenWifiProfile { param([Parameter(Mandatory)][string]$Name) & netsh.exe wlan delete profile name="$Name" | Out-Null; Write-WinWardenLog -Component 'WiFi' -Level OK -Message "Deleted Wi-Fi profile '$Name'." }
 
@@ -184,25 +197,34 @@ function Invoke-WinWardenTool_NetworkHealthReport {
     [pscustomobject]@{ Title = $Item.Title; Sections = @($parts); Summary = "Report saved to $file"; OpenFile = $file }
 }
 
-function Get-WinWardenAppBlocks { @(Get-NetFirewallRule -Group 'WinWarden' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'WinWarden - Block app *' }) }
+function Get-WinWardenAppBlocks {
+    <#
+        WinWarden's outbound block rules for programs: the Firewall center ones ("WinWarden - Block <file> (<hash>)",
+        undoable) and the older "WinWarden - Block app <file>" rules. Program = exact path from the rule's filter.
+    #>
+    $map = Get-WinWardenFirewallRuleMap
+    foreach ($r in Get-NetFirewallRule -Group 'WinWarden' -Direction Outbound -Action Block -ErrorAction SilentlyContinue) {
+        if ($r.DisplayName -notlike 'WinWarden - Block *' -or -not $map[$r.Name]) { continue }
+        [pscustomobject]@{ Name = $r.Name; Rule = $r.DisplayName; Program = $map[$r.Name]; Enabled = [string]$r.Enabled }
+    }
+}
 function Add-WinWardenAppBlock {
-    <# Blocks a program from the internet (outbound) with a firewall rule named "WinWarden - Block app <file>". #>
+    <# Blocks a program from the internet (outbound). Same rule and undoable session as the Firewall center. #>
     param([Parameter(Mandatory)][string]$Program)
-    $full = (Resolve-Path -LiteralPath $Program -ErrorAction Stop).Path
-    $name = "WinWarden - Block app $([IO.Path]::GetFileName($full))"
-    if (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue) { $name = "$name ($([guid]::NewGuid().ToString('N').Substring(0,4)))" }
-    New-NetFirewallRule -DisplayName $name -Group 'WinWarden' -Direction Outbound -Action Block -Program $full -Profile Any -Description $full | Out-Null
-    Write-WinWardenLog -Component 'Firewall' -Level OK -Message "Blocked internet access for $full"
+    $full = (Resolve-Path -LiteralPath $Program -ErrorAction Stop).ProviderPath
+    return (Set-WinWardenAppFirewall -Program $full -Mode Block)
 }
 function Remove-WinWardenAppBlock {
+    <# Removes the block rules of exactly this program (full path) or this rule name. Never matches by partial name. #>
     param([Parameter(Mandatory)][string]$ProgramOrRule)
-    $rules = Get-WinWardenAppBlocks | Where-Object { $_.DisplayName -eq $ProgramOrRule -or $_.Description -eq $ProgramOrRule -or $_.DisplayName -like "*$([IO.Path]::GetFileName($ProgramOrRule))*" }
-    foreach ($r in $rules) { Remove-NetFirewallRule -Name $r.Name; Write-WinWardenLog -Component 'Firewall' -Level OK -Message "Unblocked $($r.Description)" }
-    if (-not $rules) { throw "No WinWarden block rule matches '$ProgramOrRule'." }
+    $full = try { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProgramOrRule) } catch { $ProgramOrRule }
+    $rules = @(Get-WinWardenAppBlocks | Where-Object { $_.Rule -eq $ProgramOrRule -or $_.Program -ieq $full -or $_.Program -ieq $ProgramOrRule })
+    if (-not $rules) { throw "No WinWarden block rule for '$ProgramOrRule'. Use the program's full path or the exact rule name (see -Tool Tools.AppBlocker)." }
+    foreach ($r in $rules) { Remove-NetFirewallRule -Name $r.Name; Write-WinWardenLog -Component 'Firewall' -Level OK -Message "Unblocked $($r.Program) (rule '$($r.Rule)')" }
 }
 function Invoke-WinWardenTool_AppBlocker {
     param($Item)
-    $rows = foreach ($r in Get-WinWardenAppBlocks) { [pscustomobject]@{ Rule = $r.DisplayName; Program = $r.Description; Enabled = [string]$r.Enabled } }
+    $rows = foreach ($r in Get-WinWardenAppBlocks) { [pscustomobject]@{ Rule = $r.Rule; Program = $r.Program; Enabled = $r.Enabled } }
     New-WinWardenToolResult -Title $Item.Title -Sections @(@{ Title = 'Blocked programs'; Rows = @($rows) }) -Summary "$(@($rows).Count) program(s) blocked."
 }
 #endregion
@@ -302,12 +324,13 @@ function Invoke-WinWardenTool_ThirdPartyTasks {
         $acts = @($t.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)".Trim() }) -join ' | '
         $flag = ''
         if ($acts -match '\\Temp\\|\\AppData\\|\\Users\\Public\\|ProgramData\\[^\\]+\.(exe|ps1|vbs|js)') { $flag = 'Runs from a user/temp folder' }
-        if ($acts -match '(?i)-enc(odedcommand)?\s|frombase64string|iex|invoke-expression|mshta|wscript|regsvr32') { $flag = 'SUSPICIOUS: obfuscated or script-host command' }
+        if ($acts -match $script:WinWardenSuspiciousCommand) { $flag = 'SUSPICIOUS: obfuscated or script-host command' }
         if ($t.TaskPath -like '\WinWarden\*') { $flag = 'WinWarden task' }
         [pscustomobject]@{ Task = "$($t.TaskPath)$($t.TaskName)"; State = [string]$t.State; Author = $t.Author; Action = $acts; Flag = $flag }
     }
     $sus = @($rows | Where-Object { $_.Flag -like 'SUSPICIOUS*' }).Count
-    New-WinWardenToolResult -Title $Item.Title -Sections @(@{ Title = 'Non-Microsoft scheduled tasks'; Rows = @($rows | Sort-Object Flag -Descending) }) -Summary "$(@($rows).Count) task(s)$(if ($sus) { ", $sus suspicious" })."
+    $own = @($rows | Where-Object { $_.Flag -eq 'WinWarden task' }).Count
+    New-WinWardenToolResult -Title $Item.Title -Sections @(@{ Title = 'Non-Microsoft scheduled tasks'; Rows = @($rows | Sort-Object Flag -Descending) }) -Summary "$(@($rows).Count - $own) task(s) from other programs$(if ($sus) { ", $sus suspicious" })$(if ($own) { " (plus $own of WinWarden's own)" })."
 }
 #endregion
 

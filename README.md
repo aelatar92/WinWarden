@@ -5,12 +5,13 @@
 **Guard your privacy. Keep your system.**
 
 A privacy, debloat, hardening, browser, network and maintenance toolkit for Windows 11 (and Windows 10 22H2),
-with a modern GUI, a full command line, and **real, snapshot-based undo for every change**.
+with a modern GUI, a full command line, and **real, snapshot-based undo for every tweak**
+([what cannot be undone](#safety-model) is marked and confirmed separately).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-00E5FF.svg)](LICENSE)
 ![Windows 11](https://img.shields.io/badge/Windows-11%20%7C%2010%2022H2-0B111A)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207-39FF88)
-![Tests](https://img.shields.io/badge/tests-49%20passing-39FF88)
+[![Tests](https://github.com/aelatar92/WinWarden/actions/workflows/test.yml/badge.svg)](https://github.com/aelatar92/WinWarden/actions/workflows/test.yml)
 
 **English** · [العربية](README.ar.md)
 
@@ -164,13 +165,22 @@ Preflight → Plan (dry-run) → acknowledge every warning → Restore point →
 ```
 
 - **Preflight checks:** administrator rights, PowerShell language mode, Windows build, pending reboot, free disk space,
-  System Protection, modified Windows images, and the SHA-256 of the embedded catalog. A failing check blocks all changes.
+  System Protection of the system drive, modified Windows images, whether the PC is managed by an organisation, and a
+  consistency check of the embedded catalog (its SHA-256 against the value stamped at build time: this detects a
+  damaged or partly edited file, it is not a signature). A failing check blocks all changes.
 - **Snapshots** are written *before* each action and flushed immediately, so even an interrupted run stays undoable.
+  They contain data only (previous values), never code: the `Revert` code of `Exec` steps is taken from the catalog
+  again at undo time. A step that failed is marked and never "reverted"; when the previous state could not be read,
+  undo leaves the setting alone and says so.
+- **Managed PCs** (domain, Microsoft Entra ID or MDM): changes that would cut off IT support or internal name
+  resolution (DNS providers, disabling Remote Assistance) are skipped automatically.
 - **Risk levels:**
   - **Safe:** no side effects on Microsoft services.
   - **Moderate:** a documented side effect.
   - **Advanced:** hidden unless Advanced mode is on.
-- **Not reversible** (clearly marked, and confirmed separately): app removal, OneDrive and Edge removal.
+- **Not reversible** (clearly marked, and confirmed separately): app removal, OneDrive and Edge removal, the privacy
+  cleaner and the shredder, winget upgrades, and most repairs (a network backup is taken before the risky ones).
+  *Turn the firewall on* is deliberately left on when undone.
 - **Risky network repairs** first back up IP/DNS settings, Wi-Fi profiles and the firewall policy into an
   Administrators-only folder, with a one-click restore.
 - **Deliberately excluded:**
@@ -179,7 +189,9 @@ Preflight → Plan (dry-run) → acknowledge every warning → Restore point →
   - Removing the Microsoft Store.
   - Anything related to licensing or activation.
 
-Data lives in `%ProgramData%\WinWarden`:
+Data lives in `%ProgramData%\WinWarden`, which only Administrators and SYSTEM can read or write (the folder is
+repaired automatically if another account created or changed it). Commands that run without elevation, such as
+`-List`, use `%LOCALAPPDATA%\WinWarden` instead.
 
 | Folder | Contents |
 |---|---|
@@ -197,7 +209,8 @@ Action types:
 - `Registry`, `Service`, `Task`, `Feature`
 - `FirewallRule`, `FirewallRuleState`, `FirewallGroup`, `Dns`
 - `File`, `AppxRemove`
-- `Exec`: PowerShell code with `Apply`, `Revert` and `Test`, taken only from the hash-verified catalog.
+- `Exec`: PowerShell code with `Apply`, `Revert`, `Test` and an optional `Capture` (the previous value, handed to
+  `Revert` as `$Captured`). The code lives only in the catalog; snapshots never contain it.
 
 **Adding a tweak usually needs no code:** add a JSON item, run the tests, then run the build.
 
@@ -240,7 +253,11 @@ They cover:
 - `Registry.pol` round-trip, the hosts and context-menu editors, and critical-service protection.
 - Tracker classification, the security audit, the cleaner and shredder (on temporary files), update-package
   hash verification, fleet command lines, benchmarks and firewall rule toggling (as administrator).
+- Negative cases: code planted in a snapshot, failed steps, junctions and relative paths given to the shredder,
+  apostrophes in profile paths, a damaged settings file, `gpt.ini` merging, tricks in `SHA256SUMS.txt`, managed PCs.
 - The build.
+
+GitHub Actions runs the suite on Windows PowerShell 5.1 and a build + dry run on PowerShell 7 for every push.
 
 **2. Preview on your own PC without changing anything**
 ```powershell
@@ -255,7 +272,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build\Build.ps1
 ```
 `dist\WinWarden.ps1` is a single self-contained script with every source file inlined. All JSON, XAML and C# resources are
 embedded as base64, and the catalog SHA-256 is stamped into it. `dist\WinWarden.cmd` launches it, and `dist\SHA256SUMS.txt`
-holds the file hash.
+holds the SHA-256 of both files. The self-updater checks both before installing anything. This proves a download is
+complete and unchanged in transit; it does not prove who published it (the releases are not code-signed), so download
+from the official repository only.
 
 ## Project layout
 ```
@@ -285,11 +304,15 @@ App removals cannot be undone automatically; reinstall those apps from the Micro
 Enable *Maintenance → Drift guard*. It notifies you, and the Dashboard can re-apply them with one click.
 
 **Does it phone home?**
-No. WinWarden makes network requests only when you run a tool that needs one:
-- Connectivity test, DNS benchmark or public IP lookup.
-- The optional hosts blocklist download.
+No. WinWarden sends nothing about you anywhere. It only makes network requests for a feature you run or turn on:
+- Network tools: the connectivity test (DNS lookup of www.microsoft.com, ping 1.1.1.1, Windows' own connectivity
+  probe at www.msftconnecttest.com, MTU pings), the DNS benchmark, and the public IP lookup (api.ipify.org).
+- Live monitor: reverse-DNS (PTR) lookups of the addresses programs connect to, to show host names (your DNS server sees them).
+- Scheduled tasks you enable: *Connection monitor* pings 1.1.1.1 and 8.8.8.8 every 30 seconds; the weekly
+  *Network health* check resolves a few well-known names.
+- The optional hosts blocklist download (raw.githubusercontent.com).
 - winget, when you install or upgrade programs.
-- The update check, only when you press it or enable the startup check (off by default).
+- The update check (api.github.com), only when you press it or enable the startup check (off by default).
 
 ## Disclaimer
 WinWarden changes system settings. It is provided **as is, without warranty of any kind** (see [LICENSE](LICENSE)).

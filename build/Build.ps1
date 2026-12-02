@@ -72,7 +72,8 @@ $tokens = $null; $errors = $null
 if ($errors) { throw ("Built script has syntax errors:`n" + (($errors | ForEach-Object { "$($_.Extent.StartLineNumber): $($_.Message)" }) -join "`n")) }
 
 $sha = (Get-FileHash $target -Algorithm SHA256).Hash
-Set-Content -LiteralPath (Join-Path $OutDir 'SHA256SUMS.txt') -Value "$sha  WinWarden.ps1" -Encoding ASCII
+$cmdSha = (Get-FileHash (Join-Path $OutDir 'WinWarden.cmd') -Algorithm SHA256).Hash
+Set-Content -LiteralPath (Join-Path $OutDir 'SHA256SUMS.txt') -Value @("$sha  WinWarden.ps1", "$cmdSha  WinWarden.cmd") -Encoding ASCII
 Write-Host "Built $target ($([math]::Round((Get-Item $target).Length / 1KB)) KB, $($embedded.Count) resources, $(@($files).Count) source files)" -ForegroundColor Green
 Write-Host "Catalog hash: $hash"
 Write-Host "File SHA256:  $sha"
