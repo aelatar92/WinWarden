@@ -254,7 +254,16 @@
             <Grid Grid.Column="1">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                 <!-- Restart banner -->
-                <Border x:Name="RestartBanner" Visibility="Collapsed" Margin="24,14,24,0" Padding="14,10" CornerRadius="5"
+                <StackPanel Grid.Row="0">
+                <Border x:Name="UpdateBanner" Visibility="Collapsed" Margin="24,14,24,0" Padding="14,10" CornerRadius="5" VerticalAlignment="Top"
+                        Background="{DynamicResource AccentSoft}" BorderBrush="{DynamicResource Accent}" BorderThickness="1">
+                    <DockPanel LastChildFill="False">
+                        <TextBlock DockPanel.Dock="Left" Text="&#xE896;" FontFamily="{StaticResource Icons}" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <TextBlock x:Name="UpdateText" DockPanel.Dock="Left" Foreground="{DynamicResource Accent}" VerticalAlignment="Center"/>
+                        <Button x:Name="UpdateLater" DockPanel.Dock="Right" Content="Later" Style="{StaticResource GhostBtn}" Margin="6,0,0,0"/>
+                        <Button x:Name="UpdateNow" DockPanel.Dock="Right" Content="Update now" Style="{StaticResource AccentBtn}"/>
+                    </DockPanel>
+                </Border>                <Border x:Name="RestartBanner" Visibility="Collapsed" Margin="24,14,24,0" Padding="14,10" CornerRadius="5"
                         Background="{DynamicResource WarnSoft}" BorderBrush="{DynamicResource Warn}" BorderThickness="1">
                     <DockPanel LastChildFill="False">
                         <TextBlock DockPanel.Dock="Left" Text="&#xE7E8;" FontFamily="{StaticResource Icons}" Foreground="{DynamicResource Warn}" VerticalAlignment="Center" Margin="0,0,10,0"/>
@@ -263,6 +272,7 @@
                         <Button x:Name="BannerRestart" DockPanel.Dock="Right" Content="Restart now"/>
                     </DockPanel>
                 </Border>
+                </StackPanel>
 
                 <Grid Grid.Row="1" x:Name="Pages">
                     <!-- Dashboard -->
@@ -605,6 +615,235 @@
                         <TextBlock x:Name="HostsStatus" Grid.Row="3" Style="{StaticResource MonoText}" Margin="0,8,0,0"/>
                     </Grid>
 
+                    <!-- Live privacy monitor -->
+                    <Grid x:Name="Page_Monitor" Visibility="Collapsed" Margin="26,20,24,12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="// INSIGHT / LIVE MONITOR" Style="{StaticResource Kicker}"/>
+                            <TextBlock Text="Live privacy monitor" Style="{StaticResource H1}"/>
+                            <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0" Text="Which program talks to which server, right now. Known telemetry, advertising and analytics hosts are flagged. Read-only until you block something."/>
+                        </StackPanel>
+                        <WrapPanel Grid.Row="1" Margin="0,12,0,10">
+                            <Button x:Name="MonStart" Content="Start monitoring" Style="{StaticResource AccentBtn}" Margin="0,0,10,0"/>
+                            <CheckBox x:Name="MonOnly" Content="Trackers only" IsChecked="True" Margin="0,0,14,0"/>
+                            <Button x:Name="MonBlock" Content="Block selected program" Style="{StaticResource DangerBtn}" Margin="0,0,6,0"/>
+                            <Button x:Name="MonExport" Content="Export HTML" Margin="0,0,14,0"/>
+                            <TextBlock x:Name="MonStats" Style="{StaticResource MonoText}" VerticalAlignment="Center"/>
+                        </WrapPanel>
+                        <DataGrid x:Name="MonGrid" Grid.Row="2" IsReadOnly="True">
+                            <DataGrid.RowStyle>
+                                <Style TargetType="DataGridRow">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Category}" Value="Telemetry"><Setter Property="Foreground" Value="{DynamicResource Warn}"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding Category}" Value="Ads"><Setter Property="Foreground" Value="{DynamicResource Err}"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding Category}" Value="Analytics"><Setter Property="Foreground" Value="{DynamicResource Warn}"/></DataTrigger>
+                                        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGrid.RowStyle>
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="PROCESS" Binding="{Binding Process}" Width="170"/>
+                                <DataGridTextColumn Header="HOST" Binding="{Binding Host}" Width="300"/>
+                                <DataGridTextColumn Header="PORT" Binding="{Binding Port}" Width="60"/>
+                                <DataGridTextColumn Header="CATEGORY" Binding="{Binding Category}" Width="100"/>
+                                <DataGridTextColumn Header="OWNER" Binding="{Binding Owner}" Width="160"/>
+                                <DataGridTextColumn Header="HITS" Binding="{Binding Hits}" Width="55"/>
+                                <DataGridTextColumn Header="LAST SEEN" Binding="{Binding LastSeen}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+
+                    <!-- Security audit -->
+                    <Grid x:Name="Page_Audit" Visibility="Collapsed" Margin="26,20,24,12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <DockPanel LastChildFill="False">
+                            <StackPanel DockPanel.Dock="Left">
+                                <TextBlock Text="// INSIGHT / SECURITY AUDIT" Style="{StaticResource Kicker}"/>
+                                <TextBlock Text="Security audit" Style="{StaticResource H1}"/>
+                                <TextBlock x:Name="AuditSummary" Style="{StaticResource Muted}" Margin="0,4,0,0" Text="31 read-only checks. Press Run audit."/>
+                            </StackPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="AuditScore" Text="--" FontFamily="{StaticResource Mono}" FontSize="40" FontWeight="Bold" Foreground="{DynamicResource Accent}" Effect="{StaticResource GlowSoft}"/>
+                                <TextBlock Text=" / 100" Style="{StaticResource MonoText}" VerticalAlignment="Bottom" Margin="0,0,0,8"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <WrapPanel Grid.Row="1" Margin="0,12,0,10">
+                            <Button x:Name="AuditRun" Content="Run audit" Style="{StaticResource AccentBtn}" Margin="0,0,6,0"/>
+                            <Button x:Name="AuditFix" Content="Fix selected" Margin="0,0,6,0"/>
+                            <Button x:Name="AuditFixAll" Content="Fix all fixable" Margin="0,0,6,0"/>
+                            <Button x:Name="AuditExport" Content="Export HTML"/>
+                        </WrapPanel>
+                        <DataGrid x:Name="AuditGrid" Grid.Row="2" IsReadOnly="True">
+                            <DataGrid.RowStyle>
+                                <Style TargetType="DataGridRow">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Status}" Value="Fail"><Setter Property="Foreground" Value="{DynamicResource Err}"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding Status}" Value="Pass"><Setter Property="Foreground" Value="{DynamicResource Ok}"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding Status}" Value="Unknown"><Setter Property="Foreground" Value="{DynamicResource FgMuted}"/></DataTrigger>
+                                        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGrid.RowStyle>
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="STATUS" Binding="{Binding Status}" Width="75"/>
+                                <DataGridTextColumn Header="SEVERITY" Binding="{Binding Severity}" Width="80"/>
+                                <DataGridTextColumn Header="AREA" Binding="{Binding Category}" Width="100"/>
+                                <DataGridTextColumn Header="CHECK" Binding="{Binding Title}" Width="300"/>
+                                <DataGridTextColumn Header="DETAIL" Binding="{Binding Detail}" Width="*"/>
+                                <DataGridTextColumn Header="FIX" Binding="{Binding Fix}" Width="190"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+
+                    <!-- Benchmark -->
+                    <Grid x:Name="Page_Bench" Visibility="Collapsed" Margin="26,20,24,12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="150"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="// INSIGHT / BENCHMARK" Style="{StaticResource Kicker}"/>
+                            <TextBlock Text="Performance before / after" Style="{StaticResource H1}"/>
+                            <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0" Text="Take a measurement before applying tweaks and another one after a restart, then compare them. Close heavy apps first for comparable results."/>
+                        </StackPanel>
+                        <WrapPanel Grid.Row="1" Margin="0,12,0,10">
+                            <TextBox x:Name="BenchLabel" Width="180" Height="34" Padding="8,0" VerticalContentAlignment="Center" Text="Before" FontFamily="{StaticResource Mono}" VerticalAlignment="Center"/>
+                            <Button x:Name="BenchRun" Content="Measure now (10 s)" Style="{StaticResource AccentBtn}" Margin="6,0,24,0"/>
+                            <TextBlock Text="COMPARE" Style="{StaticResource MonoText}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="BenchA" Width="230"/>
+                            <TextBlock Text="  vs  " VerticalAlignment="Center" Style="{StaticResource MonoText}"/>
+                            <ComboBox x:Name="BenchB" Width="230"/>
+                            <Button x:Name="BenchCompare" Content="Compare" Margin="6,0,0,0"/>
+                        </WrapPanel>
+                        <DataGrid x:Name="BenchGrid" Grid.Row="2" IsReadOnly="True" AutoGenerateColumns="True"/>
+                        <TextBlock Grid.Row="3" Text="COMPARISON" Style="{StaticResource H2}" Margin="0,14,0,8"/>
+                        <ScrollViewer Grid.Row="4" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="BenchChart"/>
+                        </ScrollViewer>
+                    </Grid>
+
+                    <!-- Firewall center -->
+                    <Grid x:Name="Page_Firewall" Visibility="Collapsed" Margin="26,20,24,12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="// SYSTEM / FIREWALL" Style="{StaticResource Kicker}"/>
+                            <TextBlock Text="Firewall center" Style="{StaticResource H1}"/>
+                            <TextBlock x:Name="FwStatus" Style="{StaticResource MonoText}" Margin="0,6,0,0"/>
+                        </StackPanel>
+                        <WrapPanel Grid.Row="1" Margin="0,12,0,6">
+                            <Button x:Name="FwLockOn" Content="Enable lockdown..." Style="{StaticResource DangerBtn}" Margin="0,0,6,0" ToolTip="Block every outbound connection except allowed programs"/>
+                            <Button x:Name="FwLockOff" Content="Disable lockdown" Margin="0,0,6,0"/>
+                            <Button x:Name="FwRefresh" Content="Refresh" Style="{StaticResource GhostBtn}"/>
+                        </WrapPanel>
+                        <TabControl Grid.Row="2">
+                            <TabItem Header="PROGRAMS">
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                    <WrapPanel Margin="0,0,0,10">
+                                        <TextBox x:Name="FwSearch" Width="220" Height="34" Padding="8,0" VerticalContentAlignment="Center" VerticalAlignment="Center" ToolTip="Filter" FontFamily="{StaticResource Mono}"/>
+                                        <Button x:Name="FwBlock" Content="Block" Style="{StaticResource DangerBtn}" Margin="8,0,6,0"/>
+                                        <Button x:Name="FwAllow" Content="Allow (+ lockdown list)" Margin="0,0,6,0"/>
+                                        <Button x:Name="FwRemove" Content="Remove WinWarden rules" Margin="0,0,6,0"/>
+                                        <Button x:Name="FwBrowse" Content="Block a program..." Margin="0,0,6,0"/>
+                                    </WrapPanel>
+                                    <DataGrid x:Name="FwAppGrid" Grid.Row="1" IsReadOnly="True">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="PROGRAM" Binding="{Binding Name}" Width="200"/>
+                                            <DataGridTextColumn Header="OUTBOUND" Binding="{Binding Outbound}" Width="90"/>
+                                            <DataGridTextColumn Header="INBOUND" Binding="{Binding Inbound}" Width="80"/>
+                                            <DataGridTextColumn Header="ONLINE NOW" Binding="{Binding Connected}" Width="95"/>
+                                            <DataGridTextColumn Header="WINWARDEN" Binding="{Binding ByWinWarden}" Width="95"/>
+                                            <DataGridTextColumn Header="PATH" Binding="{Binding Program}" Width="*"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </TabItem>
+                            <TabItem Header="RULES">
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                    <WrapPanel Margin="0,0,0,10">
+                                        <TextBox x:Name="FwRuleSearch" Width="220" Height="34" Padding="8,0" VerticalContentAlignment="Center" VerticalAlignment="Center" FontFamily="{StaticResource Mono}"/>
+                                        <ComboBox x:Name="FwRuleFilter" Width="170" Margin="8,0,0,0" SelectedIndex="0">
+                                            <ComboBoxItem Content="All rules"/><ComboBoxItem Content="Enabled"/><ComboBoxItem Content="Disabled"/>
+                                            <ComboBoxItem Content="Block rules"/><ComboBoxItem Content="WinWarden rules"/>
+                                        </ComboBox>
+                                        <Button x:Name="FwRuleEnable" Content="Enable" Margin="8,0,6,0"/>
+                                        <Button x:Name="FwRuleDisable" Content="Disable" Margin="0,0,6,0"/>
+                                        <Button x:Name="FwRuleDelete" Content="Delete (WinWarden only)" Style="{StaticResource DangerBtn}"/>
+                                    </WrapPanel>
+                                    <DataGrid x:Name="FwRuleGrid" Grid.Row="1" IsReadOnly="True">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="RULE" Binding="{Binding DisplayName}" Width="280"/>
+                                            <DataGridTextColumn Header="DIR" Binding="{Binding Direction}" Width="80"/>
+                                            <DataGridTextColumn Header="ACTION" Binding="{Binding Action}" Width="70"/>
+                                            <DataGridTextColumn Header="ENABLED" Binding="{Binding Enabled}" Width="75"/>
+                                            <DataGridTextColumn Header="GROUP" Binding="{Binding Group}" Width="180"/>
+                                            <DataGridTextColumn Header="PROGRAM" Binding="{Binding Program}" Width="*"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </TabItem>
+                        </TabControl>
+                    </Grid>
+
+                    <!-- Privacy cleaner -->
+                    <Grid x:Name="Page_Cleaner" Visibility="Collapsed" Margin="26,20,24,12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="// TOOLS / PRIVACY CLEANER" Style="{StaticResource Kicker}"/>
+                            <TextBlock Text="Privacy cleaner" Style="{StaticResource H1}"/>
+                            <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0" Text="Removes traces of what you did: browser data, recent files, jump lists, search and Run history, clipboard history. Cleaning cannot be undone - scan first, review, then clean."/>
+                        </StackPanel>
+                        <WrapPanel Grid.Row="1" Margin="0,12,0,10">
+                            <Button x:Name="CleanScan" Content="Scan" Style="{StaticResource AccentBtn}" Margin="0,0,6,0"/>
+                            <Button x:Name="CleanRun" Content="Clean selected" Style="{StaticResource DangerBtn}" Margin="0,0,18,0"/>
+                            <Button x:Name="ShredFiles" Content="Shred files..." Margin="0,0,6,0"/>
+                            <Button x:Name="ShredFolder" Content="Shred folder..." Margin="0,0,14,0"/>
+                            <TextBlock x:Name="CleanTotal" Style="{StaticResource MonoText}" VerticalAlignment="Center"/>
+                        </WrapPanel>
+                        <DataGrid x:Name="CleanGrid" Grid.Row="2">
+                            <DataGrid.Columns>
+                                <DataGridTemplateColumn Header="" Width="44">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate><CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" HorizontalAlignment="Center" IsEnabled="{Binding CanClean}"/></DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="GROUP" Binding="{Binding Group}" Width="90" IsReadOnly="True"/>
+                                <DataGridTextColumn Header="TRACE" Binding="{Binding Name}" Width="250" IsReadOnly="True"/>
+                                <DataGridTextColumn Header="ITEMS" Binding="{Binding ItemsText}" Width="70" IsReadOnly="True"/>
+                                <DataGridTextColumn Header="SIZE MB" Binding="{Binding SizeMB}" Width="75" IsReadOnly="True"/>
+                                <DataGridTextColumn Header="NOTE" Binding="{Binding Note}" Width="*" IsReadOnly="True"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+
+                    <!-- Fleet -->
+                    <Grid x:Name="Page_Fleet" Visibility="Collapsed" Margin="26,20,24,12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="// MANAGE / FLEET" Style="{StaticResource Kicker}"/>
+                            <TextBlock Text="Multiple computers" Style="{StaticResource H1}"/>
+                            <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0" Text="Audit or apply a saved configuration on other PCs through PowerShell Remoting. Each target needs WinRM enabled (run Enable-PSRemoting there) and an administrator account; workgroup PCs must also be in this PC's TrustedHosts."/>
+                        </StackPanel>
+                        <Grid Grid.Row="1" Margin="0,12,0,10">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBox x:Name="FleetComputers" Height="110" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" FontFamily="{StaticResource Mono}" ToolTip="One computer name or IP per line"/>
+                            <StackPanel Grid.Column="1" Margin="14,0,0,0">
+                                <WrapPanel Margin="0,0,0,8">
+                                    <ComboBox x:Name="FleetMode" Width="170" SelectedIndex="0">
+                                        <ComboBoxItem Content="Audit (read-only)"/><ComboBoxItem Content="Dry run (preview)"/><ComboBoxItem Content="Apply config"/>
+                                    </ComboBox>
+                                    <Button x:Name="FleetConfig" Content="Choose config..." Margin="8,0,8,0"/>
+                                    <TextBlock x:Name="FleetConfigPath" Style="{StaticResource MonoText}" VerticalAlignment="Center" Text="(no config)"/>
+                                </WrapPanel>
+                                <CheckBox x:Name="FleetCurrent" Content="Use my current Windows account" IsChecked="True" Margin="0,0,0,6"/>
+                                <CheckBox x:Name="FleetRisk" Content="Accept Moderate/Advanced items in the config (-AcceptRisk)" Margin="0,0,0,10"/>
+                                <WrapPanel>
+                                    <Button x:Name="FleetRun" Content="Run" Style="{StaticResource AccentBtn}" Margin="0,0,6,0" Padding="24,7"/>
+                                    <Button x:Name="FleetReport" Content="Open report" IsEnabled="False"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Grid>
+                        <DataGrid x:Name="FleetGrid" Grid.Row="2" IsReadOnly="True" AutoGenerateColumns="True"/>
+                    </Grid>
+
                     <!-- History -->
                     <Grid x:Name="Page_History" Visibility="Collapsed" Margin="26,20,24,12">
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
@@ -686,6 +925,16 @@
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="UPDATES" Style="{StaticResource H2}"/>
+                                    <CheckBox x:Name="SetUpdateCheck" Content="Check GitHub for a new version when WinWarden opens" Margin="0,0,0,10"/>
+                                    <WrapPanel>
+                                        <Button x:Name="CheckUpdates" Content="Check for updates now" Margin="0,0,10,0"/>
+                                        <TextBlock x:Name="UpdateStatus" Style="{StaticResource MonoText}" VerticalAlignment="Center"/>
+                                    </WrapPanel>
+                                    <TextBlock Style="{StaticResource Muted}" Margin="0,8,0,0" Text="Off by default: WinWarden contacts nothing on its own. Updates are verified against the SHA-256 published with the release."/>
+                                </StackPanel>
+                            </Border>                            <Border Style="{StaticResource Card}">
                                 <StackPanel>
                                     <TextBlock Text="CONFIGURATION FILES" Style="{StaticResource H2}"/>
                                     <WrapPanel>

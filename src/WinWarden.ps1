@@ -49,6 +49,20 @@ param(
     [switch]$DriftCheck,
     [switch]$Fix,
     [switch]$Notify,
+    [switch]$Monitor,
+    [int]$Seconds = 60,
+    [switch]$SecurityAudit,
+    [switch]$Json,
+    [string[]]$Clean,
+    [string[]]$Shred,
+    [switch]$CheckUpdate,
+    [switch]$Update,
+    [switch]$Fleet,
+    [string[]]$Computers,
+    [switch]$Benchmark,
+    [string]$Label,
+    [string[]]$BenchmarkCompare,
+    [string]$AllowApp,
     [switch]$NoElevate,      # internal / testing: never relaunch elevated
     [switch]$PauseAtEnd      # internal: keep the elevated console open so the user can read the result
 )
@@ -64,7 +78,8 @@ foreach ($f in @(
         'Core\Preflight.ps1', 'Core\Report.ps1', 'Core\Engine.ps1', 'Core\Policy.ps1',
         'Actions\Registry.ps1', 'Actions\System.ps1', 'Actions\Network.ps1', 'Actions\Exec.ps1', 'Actions\File.ps1', 'Actions\Dispatch.ps1',
         'Modules\Automation.ps1', 'Modules\Repairs.ps1', 'Modules\Tools.ps1', 'Modules\Apps.ps1', 'Modules\Managers.ps1',
-        'UI\Cli.ps1', 'UI\Tui.ps1', 'UI\Gui.ps1')) {
+        'Modules\Monitor.ps1', 'Modules\SecurityAudit.ps1', 'Modules\Cleaner.ps1', 'Modules\FirewallCenter.ps1', 'Modules\Update.ps1', 'Modules\Fleet.ps1', 'Modules\Benchmark.ps1',
+        'UI\Cli.ps1', 'UI\Tui.ps1', 'UI\Gui.ps1', 'UI\GuiInsight.ps1')) {
     . (Join-Path $PSScriptRoot $f)
 }
 #endregion WinWarden-LOAD
@@ -112,7 +127,7 @@ try {
     try { Import-WinWardenCatalog | Out-Null }
     catch { Write-Host $_.Exception.Message -ForegroundColor Red; exit 2 }
 
-    $needsAdmin = -not ($List -or $Help)
+    $needsAdmin = -not ($List -or $Help -or $CheckUpdate -or ($Audit -and $Json -and $NoElevate))
     if ($needsAdmin -and -not (Test-WinWardenAdmin) -and -not $NoElevate) {
         $exitCode = Start-WinWardenElevated -Bound $bound -Wait (-not $wantGui)
         exit $exitCode

@@ -84,6 +84,54 @@
       "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\BitLocker", "Name": "PreventDeviceEncryption", "Value": 1, "Default": { "Delete": true } } ]
     },
     {
+      "Id": "Security.FirewallOn", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "System",
+      "Title": "Turn the firewall on for every network",
+      "Description": "Enables Windows Firewall for the Domain, Private and Public profiles. Undo deliberately leaves the firewall on.",
+      "Actions": [ { "Type": "Exec", "Label": "Set-NetFirewallProfile -Enabled True",
+        "Apply": "Set-NetFirewallProfile -All -Enabled True -ErrorAction Stop",
+        "Revert": "Write-WinWardenLog -Component 'Firewall' -Level WARN -Message 'Undo keeps the firewall on for safety.'",
+        "Test": "@(Get-NetFirewallProfile -ErrorAction Stop | Where-Object { -not $_.Enabled }).Count -eq 0" } ]
+    },
+    {
+      "Id": "Security.UacDefault", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "System",
+      "Title": "User Account Control at the recommended level",
+      "Description": "Turns UAC on, asks administrators for consent for non-Windows programs and shows prompts on the secure desktop (the Windows default). If UAC was completely off, restart once afterwards.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "Name": "EnableLUA", "Value": 1, "Default": { "Value": 1 } },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "Name": "ConsentPromptBehaviorAdmin", "Value": 5, "Default": { "Value": 5 } },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "Name": "PromptOnSecureDesktop", "Value": 1, "Default": { "Value": 1 } }
+      ]
+    },
+    {
+      "Id": "Security.GuestDisabled", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "System",
+      "Title": "Disable the Guest account",
+      "Description": "Makes sure the built-in Guest account cannot be used to sign in.",
+      "Actions": [ { "Type": "Exec", "Label": "Disable-LocalUser (SID *-501)",
+        "Apply": "Get-LocalUser | Where-Object { $_.SID -like '*-501' } | Disable-LocalUser -ErrorAction Stop",
+        "Revert": "Get-LocalUser | Where-Object { $_.SID -like '*-501' } | Enable-LocalUser -ErrorAction Stop",
+        "Test": "$g = Get-LocalUser -ErrorAction Stop | Where-Object { $_.SID -like '*-501' }; (-not $g) -or (-not $g.Enabled)" } ]
+    },
+    {
+      "Id": "Security.MemoryIntegrity", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "System", "RequiresReboot": true,
+      "Title": "Enable memory integrity (HVCI)",
+      "Description": "Core isolation memory integrity uses virtualization to stop malicious code from being injected into the Windows kernel.",
+      "Warnings": ["Old or unsigned drivers (some anti-cheat, VPN, hardware utilities) may refuse to load; Windows lists them in Core isolation settings.", "Restart required."],
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity", "Name": "Enabled", "Value": 1, "Default": { "Value": 0 } } ]
+    },
+    {
+      "Id": "Security.RdpDisable", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "System",
+      "Title": "Disable Remote Desktop to this PC",
+      "Description": "Nobody can connect to this PC with Remote Desktop. Connecting from this PC to others still works.",
+      "Warnings": ["If you use Remote Desktop to reach this PC, you will lose that access."],
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server", "Name": "fDenyTSConnections", "Value": 1, "Default": { "Value": 1 } } ]
+    },
+    {
+      "Id": "Security.RdpNla", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "System",
+      "Title": "Require Network Level Authentication for Remote Desktop",
+      "Description": "Remote Desktop users must authenticate before a session is created, which blocks a whole class of pre-login attacks.",
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp", "Name": "UserAuthentication", "Value": 1, "Default": { "Value": 1 } } ]
+    },
+    {
       "Id": "Security.SMB1", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Legacy components",
       "Title": "Remove SMBv1",
       "Description": "Makes sure the obsolete SMB 1.0 file-sharing protocol (WannaCry) is not installed.",

@@ -10,7 +10,7 @@ with a modern GUI, a full command line, and **real, snapshot-based undo for ever
 [![License: MIT](https://img.shields.io/badge/License-MIT-00E5FF.svg)](LICENSE)
 ![Windows 11](https://img.shields.io/badge/Windows-11%20%7C%2010%2022H2-0B111A)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207-39FF88)
-![Tests](https://img.shields.io/badge/tests-35%20passing-39FF88)
+![Tests](https://img.shields.io/badge/tests-49%20passing-39FF88)
 
 **English** · [العربية](README.ar.md)
 
@@ -23,6 +23,7 @@ with a modern GUI, a full command line, and **real, snapshot-based undo for ever
 ## Contents
 - [Why WinWarden](#why-winwarden)
 - [Features](#features)
+- [New in 1.1](#new-in-11)
 - [Quick start](#quick-start)
 - [Command line](#command-line)
 - [Safety model](#safety-model)
@@ -64,6 +65,42 @@ hard-coded default values that may not match what *your* PC had. WinWarden takes
 | **Drift guard** | Detects tweaks that Windows Update or apps silently reverted, notifies you, re-applies with one click |
 | **Local Group Policy sync** | Policy tweaks are also written to `Registry.pol`, so they appear in `gpedit.msc` |
 | **Profiles** | Balanced, Privacy, Gaming, Work, Laptop, Minimal, plus exportable JSON configs for other PCs |
+| **Live privacy monitor** | Which program talks to which server right now; telemetry, ads and analytics hosts are flagged; block a program in one click *(1.1)* |
+| **Security audit** | 30 read-only checks (BitLocker, Secure Boot, TPM, HVCI, Defender, firewall, RDP/NLA, SMB, LLMNR, open ports...) with a score and one-click fixes *(1.1)* |
+| **Firewall center** | Per-program allow/block, a rule manager (enable/disable any rule, undoable) and an outbound **Lockdown** mode *(1.1)* |
+| **Privacy cleaner** | Browser cache/cookies/history, recent files, jump lists, Run/Explorer history, clipboard, thumbnails, error reports, DNS cache, Recycle Bin, plus a secure file shredder *(1.1)* |
+| **Benchmark** | Boot time, idle CPU, memory, processes, services, startup items, tasks and background connections, before vs after *(1.1)* |
+| **Fleet** | Audit, dry-run or apply a configuration on several PCs over PowerShell Remoting, with one HTML report *(1.1)* |
+| **Updates** | Optional self-update from GitHub releases, verified against the published SHA-256 (off by default) *(1.1)* |
+
+## New in 1.1
+
+| | |
+|---|---|
+| ![Live monitor](docs/screenshots/live-monitor.png) | ![Security audit](docs/screenshots/security-audit.png) |
+| ![Firewall center](docs/screenshots/firewall-center.png) | ![Privacy cleaner](docs/screenshots/privacy-cleaner.png) |
+| ![Benchmark](docs/screenshots/benchmark.png) | ![Fleet](docs/screenshots/fleet.png) |
+
+- **Live privacy monitor** (*Insight > Live monitor*): samples active connections every 3 seconds in its own background
+  thread, maps IPs to host names through the DNS cache, and classifies them with a list of ~70 known telemetry, ad and
+  analytics domains (`src/Catalog/lists/trackers.json`). Tracker hits are logged to `Logs\monitor-yyyyMMdd.jsonl`.
+- **Security audit** (*Insight > Security audit*): a weighted security score. Failing checks link to catalog items, so
+  *Fix* / *Fix all* goes through the normal preview, snapshot and undo. New fix items: firewall on, UAC default,
+  Guest disabled, Memory integrity, RDP off, RDP requires NLA.
+- **Firewall center** (*System > Firewall center*): block or allow any program, enable/disable existing rules, delete
+  only WinWarden's own rules. **Lockdown** (Advanced) blocks all outbound traffic except Windows core services, Defender,
+  your browsers and the programs you allow, and is undone from its snapshot.
+- **Privacy cleaner** (*Tools > Privacy cleaner*): scan first (count and size), then clean what you tick. Running browsers
+  are skipped; cookies, Recycle Bin and jump lists are never pre-selected. Every clean is recorded as a session in History.
+  The **shredder** overwrites files with random data, renames and deletes them (on SSDs and cloud-synced folders older
+  copies may survive; full-disk encryption is the reliable protection there).
+- **Benchmark** (*Insight > Benchmark*): take a measurement before and after a change (also offered in the preview
+  window: *Measure performance first*) and compare them with a bar chart.
+- **Fleet** (*Manage > Fleet*): runs the single-file WinWarden on other PCs. Requirements on each target: WinRM enabled
+  (`Enable-PSRemoting -Force`), an administrator account, and for workgroup PCs an entry in this PC's
+  `TrustedHosts`. Credentials are typed into the standard Windows prompt and never stored.
+- **Updates:** *Settings > Updates* or `-CheckUpdate` / `-Update`. Nothing is contacted unless you ask or enable the
+  startup check. The download must match `SHA256SUMS.txt` and parse as valid PowerShell; the old copy is kept as `.bak`.
 
 ## Quick start
 
@@ -102,6 +139,15 @@ administrator rights to apply changes. A restore point is created before changes
 | `WinWarden.cmd -DriftCheck [-Fix] [-Notify]` | Find (and re-apply) tweaks that were reverted |
 | `WinWarden.cmd -Repair <Id>` / `-Tool <Id> [-Out r.html]` | Run a repair / a diagnostic tool |
 | `WinWarden.cmd -BlockApp <exe>` / `-UnblockApp <exe>` | Block / unblock a program's internet access |
+| `WinWarden.cmd -AllowApp <exe>` | Allow a program (also while Lockdown is on) |
+| `WinWarden.cmd -Monitor [-Seconds 60] [-Out m.html]` | Watch which programs contact trackers |
+| `WinWarden.cmd -SecurityAudit [-Out r.html] [-Json]` | Security score with the fixes for failing checks |
+| `WinWarden.cmd -Clean all\|<ids> [-DryRun]` | Remove privacy traces (scan first with `-DryRun`) |
+| `WinWarden.cmd -Shred <path>` | Overwrite and delete files or a folder |
+| `WinWarden.cmd -Benchmark [-Label Before]` / `-BenchmarkCompare id1,id2` | Measure / compare performance |
+| `WinWarden.cmd -Fleet -Computers pc1,pc2 [-Config f.json] [-Audit\|-DryRun]` | Run on other PCs over WinRM |
+| `WinWarden.cmd -CheckUpdate` / `-Update` | Check GitHub for a new version / install it (verified) |
+| `WinWarden.cmd -Audit -Json` | Machine-readable audit (used by Fleet) |
 
 Options:
 - `-User <name>`, `-AllUsers` or `-DefaultProfile`: target other user hives for per-user tweaks.
@@ -149,7 +195,7 @@ Each item has an `Id`, a `Risk`, `Warnings`, build and hardware requirements, an
 
 Action types:
 - `Registry`, `Service`, `Task`, `Feature`
-- `FirewallRule`, `FirewallGroup`, `Dns`
+- `FirewallRule`, `FirewallRuleState`, `FirewallGroup`, `Dns`
 - `File`, `AppxRemove`
 - `Exec`: PowerShell code with `Apply`, `Revert` and `Test`, taken only from the hash-verified catalog.
 
@@ -192,6 +238,8 @@ They cover:
 - Snapshot → apply → undo/revert.
 - Rollback on error, drift detection and undo-all.
 - `Registry.pol` round-trip, the hosts and context-menu editors, and critical-service protection.
+- Tracker classification, the security audit, the cleaner and shredder (on temporary files), update-package
+  hash verification, fleet command lines, benchmarks and firewall rule toggling (as administrator).
 - The build.
 
 **2. Preview on your own PC without changing anything**
@@ -215,9 +263,10 @@ src/
   WinWarden.ps1, WinWarden.cmd     entry point and launcher
   Core/                    Common, Logging, Catalog, UserHive, StateStore, Preflight, Report, Engine, Policy (+PolicyFile.cs)
   Actions/                 Registry, System (Service/Task/Feature), Network (Firewall/DNS), Exec (+Appx), File, Dispatch
-  Modules/                 Repairs, Tools, Apps, Managers, Automation
-  UI/                      Cli, Tui, Gui, ViewModels.cs, Xaml/ (cyber theme, main window, dialogs)
-  Catalog/                 tweaks/*.json (categories), lists/ (profiles, apps)
+  Modules/                 Repairs, Tools, Apps, Managers, Automation, Monitor, SecurityAudit, Cleaner,
+                           FirewallCenter, Update, Fleet, Benchmark
+  UI/                      Cli, Tui, Gui, GuiInsight, ViewModels.cs, Xaml/ (cyber theme, main window, dialogs)
+  Catalog/                 tweaks/*.json (categories), lists/ (profiles, apps, trackers)
 build/Build.ps1            single-file build
 tests/Test-WinWarden.ps1       automated test suite
 docs/screenshots/
@@ -240,6 +289,7 @@ No. WinWarden makes network requests only when you run a tool that needs one:
 - Connectivity test, DNS benchmark or public IP lookup.
 - The optional hosts blocklist download.
 - winget, when you install or upgrade programs.
+- The update check, only when you press it or enable the startup check (off by default).
 
 ## Disclaimer
 WinWarden changes system settings. It is provided **as is, without warranty of any kind** (see [LICENSE](LICENSE)).

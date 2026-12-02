@@ -12,7 +12,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-00E5FF.svg)](LICENSE)
 ![Windows 11](https://img.shields.io/badge/Windows-11%20%7C%2010%2022H2-0B111A)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207-39FF88)
-![Tests](https://img.shields.io/badge/tests-35%20passing-39FF88)
+![Tests](https://img.shields.io/badge/tests-49%20passing-39FF88)
 
 [English](README.md) · **العربية**
 
@@ -25,6 +25,7 @@
 ## المحتويات
 - [لماذا WinWarden؟](#لماذا-winwarden)
 - [المزايا](#المزايا)
+- [الجديد في 1.1](#الجديد-في-11)
 - [التشغيل السريع](#التشغيل-السريع)
 - [سطر الأوامر](#سطر-الأوامر)
 - [آلية الأمان](#آلية-الأمان)
@@ -68,6 +69,42 @@
 | **مراقبة الانتكاس (Drift Guard)** | تكتشف التعديلات التي أعادها Windows Update أو برامج أخرى، وتُشعرك، وتعيد تطبيقها بنقرة |
 | **مزامنة السياسات مع gpedit** | تُكتب السياسات أيضاً في `Registry.pol` فتظهر في `gpedit.msc` |
 | **ملفات التعريف** | Balanced وPrivacy وGaming وWork وLaptop وMinimal، مع ملفات إعدادات JSON قابلة للتصدير لأجهزة أخرى |
+| **مراقب الخصوصية الحي** | أي برنامج يتصل بأي خادم الآن، مع تمييز خوادم القياس والإعلانات والتحليلات، وحظر البرنامج بنقرة *(1.1)* |
+| **مدقق الأمان** | 30 فحصاً للقراءة فقط (BitLocker وSecure Boot وTPM وHVCI وDefender والجدار الناري وRDP/NLA وSMB وLLMNR والمنافذ المفتوحة...) مع درجة أمان وإصلاح بنقرة *(1.1)* |
+| **مركز الجدار الناري** | سماح/حظر لكل برنامج، مدير قواعد (تفعيل/تعطيل أي قاعدة مع إمكانية التراجع)، ووضع **الإغلاق** للاتصالات الصادرة *(1.1)* |
+| **منظف آثار الخصوصية** | كاش وكوكيز وسجل المتصفحات، الملفات الأخيرة، Jump Lists، سجل Run والمستكشف، الحافظة، الصور المصغرة، تقارير الأخطاء، كاش DNS، سلة المحذوفات، مع أداة حذف آمن للملفات *(1.1)* |
+| **قياس الأداء** | زمن الإقلاع، المعالج في الخمول، الذاكرة، العمليات، الخدمات، برامج بدء التشغيل، المهام والاتصالات الخلفية، قبل وبعد *(1.1)* |
+| **إدارة عدة أجهزة** | فحص أو معاينة أو تطبيق ملف إعدادات على عدة أجهزة عبر PowerShell Remoting مع تقرير HTML موحد *(1.1)* |
+| **التحديث التلقائي** | تحديث ذاتي اختياري من إصدارات GitHub مع التحقق من بصمة SHA-256 (مغلق افتراضياً) *(1.1)* |
+
+## الجديد في 1.1
+
+| | |
+|---|---|
+| ![المراقب الحي](docs/screenshots/live-monitor.png) | ![مدقق الأمان](docs/screenshots/security-audit.png) |
+| ![مركز الجدار الناري](docs/screenshots/firewall-center.png) | ![منظف الآثار](docs/screenshots/privacy-cleaner.png) |
+| ![قياس الأداء](docs/screenshots/benchmark.png) | ![إدارة عدة أجهزة](docs/screenshots/fleet.png) |
+
+- **مراقب الخصوصية الحي** (*Insight ← Live monitor*): يقرأ الاتصالات النشطة كل 3 ثوانٍ في خيط منفصل، ويربط عناوين IP
+  بأسماء الخوادم من كاش DNS، ويصنّفها حسب قائمة بنحو 70 نطاقاً معروفاً للقياس والإعلانات والتحليلات
+  (`src/Catalog/lists/trackers.json`). الاتصالات بالمتتبعات تُسجَّل في `Logs\monitor-yyyyMMdd.jsonl`.
+- **مدقق الأمان** (*Insight ← Security audit*): درجة أمان موزونة. كل فحص فاشل مرتبط بعنصر في الكتالوج، فيمر
+  *Fix* و*Fix all* عبر المعاينة واللقطة والتراجع المعتادة. عناصر إصلاح جديدة: تشغيل الجدار الناري، إعادة UAC للافتراضي،
+  تعطيل حساب Guest، Memory integrity، تعطيل RDP، فرض NLA على RDP.
+- **مركز الجدار الناري** (*System ← Firewall center*): حظر أو سماح لأي برنامج، تفعيل/تعطيل القواعد الموجودة، وحذف قواعد
+  WinWarden فقط. **وضع الإغلاق** (Advanced) يمنع كل الاتصالات الصادرة ما عدا خدمات Windows الأساسية وDefender
+  والمتصفحات والبرامج التي تسمح بها، ويُعكس من اللقطة.
+- **منظف آثار الخصوصية** (*Tools ← Privacy cleaner*): افحص أولاً (العدد والحجم) ثم امسح ما تختاره. المتصفح المفتوح
+  يُتخطّى، والكوكيز وسلة المحذوفات وJump Lists لا تُختار تلقائياً أبداً، وكل عملية مسح تُسجَّل كجلسة في History.
+  **الحذف الآمن** يكتب بيانات عشوائية فوق الملف ثم يعيد تسميته ويحذفه (على أقراص SSD والمجلدات المتزامنة مع السحابة
+  قد تبقى نسخ قديمة؛ التشفير الكامل للقرص هو الحماية المضمونة هناك).
+- **قياس الأداء** (*Insight ← Benchmark*): خذ قياساً قبل التغيير وآخر بعده (الخيار موجود أيضاً في نافذة المعاينة:
+  *Measure performance first*) وقارن بينهما برسم أعمدة.
+- **إدارة عدة أجهزة** (*Manage ← Fleet*): يشغّل نسخة WinWarden المجمّعة على أجهزة أخرى. المطلوب على كل جهاز: تفعيل WinRM
+  (`Enable-PSRemoting -Force`)، وحساب مسؤول، وللأجهزة خارج الدومين إضافتها إلى `TrustedHosts` على جهازك.
+  بيانات الدخول تُكتب في نافذة Windows القياسية ولا تُحفظ أبداً.
+- **التحديث:** من *Settings ← Updates* أو `-CheckUpdate` / `-Update`. لا يحدث أي اتصال إلا إذا طلبته أو فعّلت الفحص عند
+  الفتح. الملف المنزّل يجب أن يطابق `SHA256SUMS.txt` وأن يكون كود PowerShell سليماً، وتُحفظ النسخة القديمة باسم `.bak`.
 
 ## التشغيل السريع
 
@@ -114,6 +151,14 @@
 | `WinWarden.cmd -DriftCheck [-Fix] [-Notify]` | Find (and re-apply) reverted tweaks |
 | `WinWarden.cmd -Repair <Id>` / `-Tool <Id> [-Out r.html]` | Run a repair / tool |
 | `WinWarden.cmd -BlockApp <exe>` / `-UnblockApp <exe>` | Block / unblock a program's internet access |
+| `WinWarden.cmd -AllowApp <exe>` | Allow a program (also in Lockdown) |
+| `WinWarden.cmd -Monitor [-Seconds 60] [-Out m.html]` | Live tracker monitor |
+| `WinWarden.cmd -SecurityAudit [-Out r.html] [-Json]` | Security score + fixes |
+| `WinWarden.cmd -Clean all\|<ids> [-DryRun]` | Remove privacy traces |
+| `WinWarden.cmd -Shred <path>` | Secure delete |
+| `WinWarden.cmd -Benchmark [-Label Before]` / `-BenchmarkCompare id1,id2` | Measure / compare performance |
+| `WinWarden.cmd -Fleet -Computers pc1,pc2 [-Config f.json] [-Audit\|-DryRun]` | Run on other PCs (WinRM) |
+| `WinWarden.cmd -CheckUpdate` / `-Update` | Check for / install a verified update |
 
 </div>
 
@@ -131,6 +176,11 @@
 | `-User` / `-AllUsers` / `-DefaultProfile` | تطبيق التعديلات الخاصة بالمستخدم على مستخدم آخر، أو على الجميع، أو على المستخدمين الجدد |
 | `-NoRestorePoint` / `-RollbackOnError` | تخطّي نقطة الاستعادة / التراجع عن الجلسة كلها عند فشل أي خطوة |
 | `-Silent [-AcceptRisk]` | بدون أسئلة. عناصر Moderate وAdvanced تُرفض ما لم تضف `-AcceptRisk` |
+| `-Monitor` / `-SecurityAudit` | مراقبة الاتصالات بالمتتبعات / فحص الأمان مع الإصلاحات المقترحة |
+| `-Clean` / `-Shred` | مسح آثار الخصوصية (ابدأ بـ `-DryRun`) / الحذف الآمن لملف أو مجلد |
+| `-Benchmark` / `-BenchmarkCompare` | قياس الأداء / مقارنة قياسين |
+| `-Fleet -Computers` | التشغيل على أجهزة أخرى عبر WinRM |
+| `-CheckUpdate` / `-Update` | فحص وجود إصدار جديد / تثبيته بعد التحقق من البصمة |
 
 **رموز الخروج:**
 - `0`: نجاح.
@@ -180,7 +230,7 @@ Preflight → Plan (dry-run) → acknowledge every warning → Restore point →
 
 **أنواع الإجراءات:**
 - `Registry` و`Service` و`Task` و`Feature`.
-- `FirewallRule` و`FirewallGroup` و`Dns`.
+- `FirewallRule` و`FirewallRuleState` و`FirewallGroup` و`Dns`.
 - `File` و`AppxRemove`.
 - `Exec`: كود PowerShell فيه `Apply` و`Revert` و`Test`، ويؤخذ فقط من الكتالوج الموثّق بالبصمة.
 
@@ -215,6 +265,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-WinWarden.ps1
 - دورة اللقطة ثم التطبيق ثم التراجع.
 - التراجع التلقائي عند الفشل، واكتشاف الانتكاس، والتراجع عن كل شيء.
 - ملف `Registry.pol`، ومحرر hosts وقائمة الزر الأيمن، وحماية الخدمات الحرجة.
+- تصنيف المتتبعات، ومدقق الأمان، والمنظف والحذف الآمن (على ملفات مؤقتة)، والتحقق من بصمة حزمة التحديث،
+  وأوامر Fleet، وقياس الأداء، وتفعيل/تعطيل قواعد الجدار الناري (بصلاحية مسؤول).
 - عملية البناء.
 
 **2. معاينة على جهازك بدون أي تغيير**
@@ -248,9 +300,10 @@ src/
   WinWarden.ps1, WinWarden.cmd     entry point and launcher
   Core/                    Common, Logging, Catalog, UserHive, StateStore, Preflight, Report, Engine, Policy
   Actions/                 Registry, System, Network, Exec, File, Dispatch
-  Modules/                 Repairs, Tools, Apps, Managers, Automation
-  UI/                      Cli, Tui, Gui, ViewModels.cs, Xaml/
-  Catalog/                 tweaks/*.json, lists/
+  Modules/                 Repairs, Tools, Apps, Managers, Automation, Monitor, SecurityAudit, Cleaner,
+                           FirewallCenter, Update, Fleet, Benchmark
+  UI/                      Cli, Tui, Gui, GuiInsight, ViewModels.cs, Xaml/
+  Catalog/                 tweaks/*.json, lists/ (profiles, apps, trackers)
 build/Build.ps1
 tests/Test-WinWarden.ps1       automated test suite
 docs/screenshots/
@@ -274,6 +327,7 @@ docs/screenshots/
 - اختبار الاتصال، أو مقارنة DNS، أو معرفة عنوان IP العام.
 - تنزيل قائمة حظر hosts الاختيارية.
 - winget، عند تثبيت البرامج أو تحديثها.
+- فحص التحديثات، فقط عندما تضغط الزر أو تفعّل خيار الفحص عند الفتح (مغلق افتراضياً).
 
 ## إخلاء المسؤولية
 WinWarden تغيّر إعدادات النظام، وتُقدَّم **كما هي دون أي ضمان** (راجع [LICENSE](LICENSE)).

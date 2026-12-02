@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Self-contained test suite for WinWarden (no Pester needed). Safe to run on a real PC:
     it only writes under HKCU:\Software\WinWarden-Test and a temporary data folder.
@@ -16,7 +16,8 @@ $env:WinWarden_DATA = Join-Path $env:TEMP ('WinWarden-tests-' + [guid]::NewGuid(
 $script:WinWardenRoot = $src
 foreach ($f in 'Core\Common.ps1', 'Core\Logging.ps1', 'Core\Catalog.ps1', 'Core\UserHive.ps1', 'Core\StateStore.ps1', 'Core\Preflight.ps1', 'Core\Report.ps1', 'Core\Engine.ps1', 'Core\Policy.ps1',
     'Actions\Registry.ps1', 'Actions\System.ps1', 'Actions\Network.ps1', 'Actions\Exec.ps1', 'Actions\File.ps1', 'Actions\Dispatch.ps1',
-    'Modules\Automation.ps1', 'Modules\Repairs.ps1', 'Modules\Tools.ps1', 'Modules\Apps.ps1', 'Modules\Managers.ps1', 'UI\Cli.ps1') { . (Join-Path $src $f) }
+    'Modules\Automation.ps1', 'Modules\Repairs.ps1', 'Modules\Tools.ps1', 'Modules\Apps.ps1', 'Modules\Managers.ps1',
+    'Modules\Monitor.ps1', 'Modules\SecurityAudit.ps1', 'Modules\Cleaner.ps1', 'Modules\FirewallCenter.ps1', 'Modules\Update.ps1', 'Modules\Fleet.ps1', 'Modules\Benchmark.ps1', 'UI\Cli.ps1') { . (Join-Path $src $f) }
 $script:WinWardenConsole = $false
 
 $script:Pass = 0; $script:Fail = 0
@@ -248,6 +249,122 @@ Test-Case 'score history is recorded on full audits' {
     $null = Invoke-WinWardenAudit
     Assert-True (@(Get-WinWardenScoreHistory).Count -ge 1) 'no score point'
 }
+Write-Host "`nPrivacy monitor" -ForegroundColor Cyan
+Test-Case 'tracker list classifies hosts by suffix, not substring' {
+    Assert-Equal 'Telemetry' (Get-WinWardenTrackerMatch -HostName 'v10.events.data.microsoft.com').Category 'telemetry host'
+    Assert-Equal 'Ads' (Get-WinWardenTrackerMatch -HostName 'securepubads.g.doubleclick.net.').Category 'ads host'
+    Assert-True ($null -eq (Get-WinWardenTrackerMatch -HostName 'notdoubleclick.net')) 'substring must not match'
+    Assert-True ($null -eq (Get-WinWardenTrackerMatch -HostName 'www.example.org')) 'unknown host matched'
+}
+Test-Case 'private addresses are recognised' {
+    foreach ($a in '10.1.2.3', '192.168.0.5', '172.20.1.1', '127.0.0.1', '::1', 'fe80::1') { Assert-True (Test-WinWardenPrivateAddress $a) "$a not private" }
+    foreach ($a in '8.8.8.8', '172.32.0.1', '2606:4700::1111') { Assert-True (-not (Test-WinWardenPrivateAddress $a)) "$a treated as private" }
+}
+Test-Case 'monitor state counts repeat connections and returns only new rows' {
+    $st = @{}
+    $s = [pscustomobject]@{ Process = 'demo'; PID = 1; Path = 'C:\demo.exe'; Remote = '203.0.113.9'; Port = 443; Host = 'x.doubleclick.net'; Category = 'Ads'; Owner = 'Google' }
+    Assert-Equal 1 @(Update-WinWardenMonitorState -State $st -Sample @($s)).Count 'new rows (1st)'
+    Assert-Equal 0 @(Update-WinWardenMonitorState -State $st -Sample @($s)).Count 'new rows (2nd)'
+    Assert-Equal 2 $st['demo|x.doubleclick.net|443'].Hits 'hits'
+}
+Test-Case 'a live connection sample can be taken' { $null = @(Get-WinWardenConnectionSample -NoReverse) }
+
+Write-Host "`nSecurity audit" -ForegroundColor Cyan
+Test-Case 'every check returns a valid status and fixes point to real items' {
+    $a = Invoke-WinWardenSecurityAudit
+    Assert-True ($a.Checks.Count -ge 25) "only $($a.Checks.Count) checks"
+    Assert-True ($a.Score -ge 0 -and $a.Score -le 100) "score $($a.Score)"
+    foreach ($c in $a.Checks) {
+        Assert-True ($c.Status -in 'Pass', 'Fail', 'Unknown') "$($c.Id): status '$($c.Status)'"
+        Assert-True ($c.Severity -in 'High', 'Medium', 'Low') "$($c.Id): severity '$($c.Severity)'"
+        if ($c.Fix) { Assert-True $cat.ById.ContainsKey($c.Fix) "$($c.Id): unknown fix $($c.Fix)" }
+    }
+    Assert-Equal $a.Checks.Count ($a.Passed + $a.Failed + $a.Unknown) 'status totals'
+}
+
+Write-Host "`nCleaner and shredder" -ForegroundColor Cyan
+$tmpClean = Join-Path $env:WinWarden_DATA 'clean-test'
+Test-Case 'clean targets have unique ids and unknown ids are rejected' {
+    $ids = @(Get-WinWardenCleanTargets | ForEach-Object { $_.Id })
+    Assert-Equal $ids.Count @($ids | Select-Object -Unique).Count 'unique ids'
+    $threw = $false; try { Invoke-WinWardenClean -Id 'No.Such.Target' -DryRun } catch { $threw = $true }
+    Assert-True $threw 'unknown target accepted'
+}
+Test-Case 'measure then clear empties a folder but keeps it' {
+    New-Item -ItemType Directory -Path (Join-Path $tmpClean 'sub') -Force | Out-Null
+    foreach ($n in 'a.tmp', 'b.tmp', 'sub\c.tmp') { [IO.File]::WriteAllBytes((Join-Path $tmpClean $n), (New-Object byte[] 2048)) }
+    $t = [pscustomobject]@{ Id = 'Test.Folder'; Group = 'Test'; Name = 'Test folder'; Process = $null; Paths = { @($tmpClean) }.GetNewClosure(); Registry = $null; Custom = $null; Note = '' }
+    $m = Measure-WinWardenCleanTarget -Target $t
+    Assert-Equal 3 $m.Items 'items measured'
+    $r = Clear-WinWardenPaths -Paths @($tmpClean)
+    Assert-Equal 3 $r.Removed 'removed'
+    Assert-True (Test-Path $tmpClean) 'folder itself was deleted'
+    Assert-Equal 0 @(Get-ChildItem $tmpClean -Recurse -File).Count 'files left'
+}
+Test-Case 'shredder refuses system and profile roots' {
+    foreach ($p in "$env:SystemDrive\", $env:SystemRoot, $env:USERPROFILE, $env:ProgramFiles) { Assert-True (-not (Test-WinWardenShredAllowed -Path $p)) "allowed: $p" }
+    Assert-True (Test-WinWardenShredAllowed -Path (Join-Path $env:TEMP 'x.txt')) 'temp file refused'
+}
+Test-Case 'shredder overwrites and deletes a file' {
+    $f = Join-Path $env:WinWarden_DATA 'secret.txt'; Set-Content $f ('top secret ' * 500)
+    $r = Remove-WinWardenSecureFile -Path $f -Passes 2
+    Assert-Equal 1 $r.Shredded 'shredded'
+    Assert-True (-not (Test-Path $f)) 'file still exists'
+    Assert-Equal 0 @(Get-ChildItem $env:WinWarden_DATA -Filter '*.tmp' -File).Count 'renamed leftovers'
+}
+
+Write-Host "`nUpdate, fleet, benchmark" -ForegroundColor Cyan
+Test-Case 'version comparison' {
+    Assert-Equal -1 (Compare-WinWardenVersion -A '1.1.0' -B 'v1.2.0') '1.1.0 < 1.2.0'
+    Assert-Equal 0 (Compare-WinWardenVersion -A 'v1.1.0' -B '1.1.0') 'equal'
+    Assert-Equal 1 (Compare-WinWardenVersion -A '1.10.0' -B '1.9.3') '1.10 > 1.9'
+}
+Test-Case 'update package must match its SHA-256 and be a WinWarden build' {
+    $d = Join-Path $env:WinWarden_DATA 'upd'; New-Item -ItemType Directory $d -Force | Out-Null
+    $ps1 = Join-Path $d 'WinWarden.ps1'
+    Set-Content $ps1 "`$script:WinWardenCatalogHashExpected = 'X'`n'ok'"
+    Set-Content (Join-Path $d 'SHA256SUMS.txt') "$((Get-FileHash $ps1 -Algorithm SHA256).Hash)  WinWarden.ps1"
+    $null = Test-WinWardenUpdatePackage -Folder $d
+    Add-Content $ps1 "'tampered'"
+    $threw = $false; try { Test-WinWardenUpdatePackage -Folder $d } catch { $threw = $_.Exception.Message -match 'mismatch' }
+    Assert-True $threw 'tampered package accepted'
+}
+Test-Case 'fleet builds the right remote command line' {
+    $a = Get-WinWardenFleetArguments -Mode Audit
+    Assert-True (($a -contains '-Audit') -and ($a -contains '-Json') -and ($a -contains '-Silent')) 'audit args'
+    $a = Get-WinWardenFleetArguments -Mode Apply -ConfigName 'office.json'
+    Assert-True (($a -contains 'C:\ProgramData\WinWarden\bin\office.json') -and ($a -notcontains '-AcceptRisk')) 'apply args'
+    Assert-True ((Get-WinWardenFleetArguments -Mode Apply -ConfigName 'x.json' -AcceptRisk) -contains '-AcceptRisk') 'accept risk'
+    $threw = $false; try { Get-WinWardenFleetArguments -Mode DryRun } catch { $threw = $true }
+    Assert-True $threw 'dry run without config accepted'
+}
+Test-Case 'benchmark measures, saves and compares' {
+    $m = Measure-WinWardenPerformance -Label 'Test' -SampleSeconds 2
+    Assert-True ($m.Metrics.Processes -gt 0 -and $m.Metrics.MemoryUsedMB -gt 0) 'empty metrics'
+    Assert-True (@(Get-WinWardenBenchmarks | Where-Object Id -eq $m.Id).Count -eq 1) 'not saved'
+    $after = [pscustomobject]@{ Metrics = [pscustomobject]@{ Processes = $m.Metrics.Processes - 10; DiskFreeGB = $m.Metrics.DiskFreeGB - 1 } }
+    $rows = @(Compare-WinWardenBenchmark -Before $m -After $after)
+    Assert-Equal 'True' ($rows | Where-Object Key -eq 'Processes').Better 'fewer processes is better'
+    Assert-Equal 'False' ($rows | Where-Object Key -eq 'DiskFreeGB').Better 'less free space is worse'
+}
+
+Write-Host "`nFirewall center" -ForegroundColor Cyan
+Test-Case 'lockdown allow-list always keeps core Windows networking' {
+    $l = @(Get-WinWardenLockdownAllowList)
+    Assert-True ($l -contains "$env:SystemRoot\System32\svchost.exe") 'svchost missing'
+}
+if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Test-Case 'FirewallRuleState toggle is undoable' {
+        $n = 'WinWarden-Test-' + [guid]::NewGuid().ToString('N').Substring(0, 6)
+        New-NetFirewallRule -Name $n -DisplayName $n -Direction Outbound -Action Block -Program 'C:\nonexistent\x.exe' -Enabled False | Out-Null
+        try {
+            $r = Set-WinWardenFirewallRuleEnabled -Name $n -Enabled $true
+            Assert-Equal 'True' (Get-NetFirewallRule -Name $n).Enabled 'enabled'
+            Undo-WinWardenSession -SessionId $r.SessionId | Out-Null
+            Assert-Equal 'False' (Get-NetFirewallRule -Name $n).Enabled 'restored'
+        } finally { Remove-NetFirewallRule -Name $n -ErrorAction SilentlyContinue }
+    }
+} else { Write-Host '  SKIP  FirewallRuleState toggle (needs administrator)' -ForegroundColor DarkGray }
 if (-not $SkipBuild) {
     Write-Host "`nBuild" -ForegroundColor Cyan
     $dist = Join-Path $env:WinWarden_DATA 'dist'

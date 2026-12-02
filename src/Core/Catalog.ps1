@@ -10,7 +10,7 @@
 
 $script:WinWardenKinds = @('Tweak', 'Repair', 'Tool')
 $script:WinWardenRisks = @('Safe', 'Moderate', 'Advanced')
-$script:WinWardenActionTypes = @('Registry', 'Service', 'Task', 'Feature', 'FirewallRule', 'FirewallGroup', 'Dns', 'Exec', 'AppxRemove', 'File')
+$script:WinWardenActionTypes = @('Registry', 'Service', 'Task', 'Feature', 'FirewallRule', 'FirewallGroup', 'Dns', 'Exec', 'AppxRemove', 'File', 'FirewallRuleState')
 $script:WinWardenCatalog = $null
 
 function Get-WinWardenCatalogHash {

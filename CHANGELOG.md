@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.1.0
+
+### New
+- **Live privacy monitor:** active connections per program, mapped to host names and classified against a list of
+  known telemetry, advertising and analytics domains. Runs in its own background thread; block a program in one click;
+  HTML export; tracker hits logged to `Logs\monitor-*.jsonl`. CLI: `-Monitor [-Seconds 60]`.
+- **Security audit:** 30 read-only checks with a weighted score. Failing checks link to catalog fixes that go through
+  the normal preview and undo. New items: `Security.FirewallOn`, `Security.UacDefault`, `Security.GuestDisabled`,
+  `Security.MemoryIntegrity`, `Security.RdpDisable`, `Security.RdpNla`. CLI: `-SecurityAudit [-Out] [-Json]`.
+- **Firewall center:** per-program allow/block, a rule manager with undoable enable/disable (new `FirewallRuleState`
+  action), and an Advanced outbound **Lockdown** mode (`Net.OutboundLockdown`). CLI: `-AllowApp`.
+- **Privacy cleaner:** 21 targets (Edge/Chrome/Brave/Firefox data, recent files, jump lists, Run/Explorer history,
+  clipboard, thumbnails, error reports, DNS cache, Recycle Bin) with a scan before cleaning; recorded in History.
+  **Secure shredder** for files and folders. CLI: `-Clean all|<ids> [-DryRun]`, `-Shred <path>`.
+- **Benchmark:** before/after measurements with a comparison chart; optional measurement from the preview window.
+  CLI: `-Benchmark [-Label]`, `-BenchmarkCompare id1,id2`.
+- **Fleet:** audit, dry-run or apply a configuration on several PCs over PowerShell Remoting, with an HTML report.
+  CLI: `-Fleet -Computers a,b [-Config f.json] [-Audit|-DryRun]`.
+- **Self-update** from GitHub releases with SHA-256 and syntax verification (never automatic unless enabled).
+  CLI: `-CheckUpdate`, `-Update`.
+- `-Audit -Json` for machine-readable results.
+
+### GUI
+- New sidebar sections **INSIGHT** (Live monitor, Security audit, Benchmark) and **MANAGE** (Fleet), plus
+  *Firewall center* under SYSTEM and *Privacy cleaner* under TOOLS.
+- Update banner and an *Updates* card in Settings.
+
+### Tests
+- 14 new tests (49 in total).
+
+
 ## 1.0.0 - first release
 
 ### Core

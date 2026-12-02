@@ -18,7 +18,7 @@ $script:WinWardenAccents = @{
 
 #region Infrastructure --------------------------------------------------------------------------
 function Initialize-WinWardenWpf {
-    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
+    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml, System.Windows.Forms
     if (-not ('WinWarden.ItemVM' -as [type])) { Add-Type -TypeDefinition (Get-WinWardenResource -RelativePath 'UI/ViewModels.cs') -Language CSharp }
     $app = [System.Windows.Application]::Current
     if (-not $app) { $app = New-Object System.Windows.Application; $app.ShutdownMode = 'OnExplicitShutdown' }
@@ -194,6 +194,7 @@ function Invoke-WinWardenTick {
     }
     if ($script:G.ToastUntil -and (Get-Date) -gt $script:G.ToastUntil) { $c.Toast.Visibility = 'Collapsed'; $script:G.ToastUntil = $null }
     if ($script:G.Job -and $script:G.Job.Handle.IsCompleted) { Complete-WinWardenJob }
+    if ($script:G.Mon -and $script:G.Mon.Running) { Invoke-WinWardenMonitorTick }
 }
 
 function Show-WinWardenSnack {
@@ -335,7 +336,7 @@ function Start-WinWardenAuditJob {
 #endregion
 
 #region Navigation ------------------------------------------------------------------------------
-$script:WinWardenPages = 'Page_Dashboard', 'Page_Items', 'Page_Apps', 'Page_NetOverview', 'Page_Services', 'Page_Startup', 'Page_Menu', 'Page_Hosts', 'Page_History', 'Page_Logs', 'Page_Settings'
+$script:WinWardenPages = 'Page_Dashboard', 'Page_Items', 'Page_Apps', 'Page_NetOverview', 'Page_Services', 'Page_Startup', 'Page_Menu', 'Page_Hosts', 'Page_Monitor', 'Page_Audit', 'Page_Bench', 'Page_Firewall', 'Page_Cleaner', 'Page_Fleet', 'Page_History', 'Page_Logs', 'Page_Settings'
 
 function Show-WinWardenPage {
     param([string]$Name)
@@ -393,6 +394,12 @@ function Invoke-WinWardenNavigate {
         '^Startup$' { Show-WinWardenPage 'Page_Startup'; if (-not $G.StartLoaded) { Update-WinWardenStartupPage } }
         '^Menu$' { Show-WinWardenPage 'Page_Menu'; if (-not $G.MenuEntries) { Update-WinWardenMenuPage } }
         '^Hosts$' { Show-WinWardenPage 'Page_Hosts'; if (-not $G.HostsLoaded) { Update-WinWardenHostsPage } }
+        '^LiveMonitor$' { Show-WinWardenPage 'Page_Monitor'; if ($G.MonState) { Update-WinWardenMonitorGrid } }
+        '^SecAudit$' { Show-WinWardenPage 'Page_Audit'; if (-not $G.AuditResult) { Start-WinWardenSecurityAuditJob } }
+        '^Bench$' { Show-WinWardenPage 'Page_Bench'; Update-WinWardenBenchList }
+        '^Firewall$' { Show-WinWardenPage 'Page_Firewall'; if (-not $G.FwLoaded) { Update-WinWardenFirewallPage } }
+        '^Cleaner$' { Show-WinWardenPage 'Page_Cleaner'; if (-not $G.Clean) { Start-WinWardenCleanScan } }
+        '^Fleet$' { Show-WinWardenPage 'Page_Fleet' }
         '^History$' { Show-WinWardenPage 'Page_History'; Update-WinWardenHistory }
         '^Logs$' { Show-WinWardenPage 'Page_Logs' }
         '^Settings$' { Show-WinWardenPage 'Page_Settings' }
@@ -408,16 +415,20 @@ function Initialize-WinWardenNav {
         @('Cat:Browsers', 'Browsers', 0xE774, 'Tweaks'), @('Cat:Security', 'Security', 0xEA18, 'Tweaks'), @('Cat:Updates', 'Windows Update', 0xE895, 'Tweaks'),
         @('Cat:Interface', 'Interface', 0xE771, 'Tweaks'), @('Cat:Performance', 'Performance', 0xEC4A, 'Tweaks'), @('Cat:Features', 'Windows features', 0xE9F5, 'Tweaks'),
         @('Apps', 'Apps', 0xE71D, 'Tweaks'),
+        @('Hdr:Insight', 'INSIGHT', 0xE9D9, ''),
+        @('LiveMonitor', 'Live monitor', 0xE7B3, 'Insight'), @('SecAudit', 'Security audit', 0xE83D, 'Insight'), @('Bench', 'Benchmark', 0xEC4A, 'Insight'),
         @('Hdr:Network', 'NETWORK', 0xE968, ''),
         @('NetOverview', 'Overview', 0xE8A7, 'Network'), @('Group:Network:Diagnostics', 'Diagnostics', 0xE9D9, 'Network'),
         @('Group:Network:Repairs', 'Repairs', 0xE90F, 'Network'), @('Group:Network:Privacy & Security', 'Privacy & security', 0xEA18, 'Network'),
         @('Group:Network:Monitor', 'Monitor', 0xE9D2, 'Network'),
         @('Hdr:System', 'SYSTEM', 0xE770, ''),
         @('Services', 'Services', 0xE912, 'System'), @('Startup', 'Startup & tasks', 0xE7B5, 'System'),
-        @('Menu', 'Context menu', 0xE8FD, 'System'), @('Hosts', 'Hosts file', 0xE8EF, 'System'),
+        @('Menu', 'Context menu', 0xE8FD, 'System'), @('Hosts', 'Hosts file', 0xE8EF, 'System'), @('Firewall', 'Firewall center', 0xE785, 'System'),
         @('Hdr:Tools', 'TOOLS', 0xE90F, ''),
         @('Group:Tools:Privacy tools', 'Privacy tools', 0xE72E, 'Tools'), @('Group:Tools:Hardware', 'Hardware', 0xE7F8, 'Tools'),
-        @('Group:Tools:Backup', 'Backup', 0xE74E, 'Tools'), @('Cat:Maintenance', 'Maintenance', 0xE9F5, 'Tools'),
+        @('Group:Tools:Backup', 'Backup', 0xE74E, 'Tools'), @('Cat:Maintenance', 'Maintenance', 0xE9F5, 'Tools'), @('Cleaner', 'Privacy cleaner', 0xE74D, 'Tools'),
+        @('Hdr:Manage', 'MANAGE', 0xE977, ''),
+        @('Fleet', 'Fleet', 0xE977, 'Manage'),
         @('Hdr:Log', 'RECORDS', 0xE81C, ''),
         @('History', 'History', 0xE81C, 'Log'), @('Logs', 'Logs', 0xE8A5, 'Log'), @('Settings', 'Settings', 0xE713, 'Log')
     )
@@ -557,7 +568,7 @@ function Show-WinWardenPreview {
         $script:G.Children = @($pw)
         $ok = $pw.ShowDialog()
         $script:G.Children = @()
-        if ($ok) { Start-WinWardenApplyJob -Ids @($plan.Items | ForEach-Object { $_.Id }) }
+        if ($ok) { Start-WinWardenApplyJob -Ids @($plan.Items | ForEach-Object { $_.Id }) -Bench:([bool]$pc.PvBench.IsChecked) }
     }
 }
 
@@ -568,11 +579,13 @@ function Update-WinWardenPreviewApply {
 }
 
 function Start-WinWardenApplyJob {
-    param([string[]]$Ids, [string]$Source = 'GUI selection')
+    param([string[]]$Ids, [string]$Source = 'GUI selection', [switch]$Bench)
     Start-WinWardenJob -Title "Applying $($Ids.Count) item(s)" -Arguments @{
-        Ids = $Ids; Target = $script:G.Target; NoRp = -not [bool]$script:G.C.BarRestorePoint.IsChecked; Rb = [bool]$script:G.C.SetRollback.IsChecked; Src = $Source
+        Ids = $Ids; Target = $script:G.Target; NoRp = -not [bool]$script:G.C.BarRestorePoint.IsChecked; Rb = [bool]$script:G.C.SetRollback.IsChecked; Src = $Source; Bench = [bool]$Bench
     } -Work {
-        param($Ids, $Target, $NoRp, $Rb, $Src)
+        param($Ids, $Target, $NoRp, $Rb, $Src, $Bench)
+        # Optional "before" measurement; compare it with an "After" one on the Benchmark page.
+        if ($Bench) { $null = Measure-WinWardenPerformance -Label 'Before' -SampleSeconds 10 }
         # Same safety gate as the CLI: never change anything when a preflight check fails.
         $pre = Invoke-WinWardenPreflight -ForChanges
         if (-not (Test-WinWardenPreflightPassed $pre)) {
@@ -1270,6 +1283,7 @@ function Start-WinWardenGui {
     Initialize-WinWardenSettings
     Initialize-WinWardenDashboardStatic
     Register-WinWardenEvents
+    Register-WinWardenInsightEvents
     Update-WinWardenSelSummary
     Set-WinWardenGauge -Score 0
 
@@ -1286,6 +1300,7 @@ function Start-WinWardenGui {
             $script:G.Started = $true
             Invoke-WinWardenNavigate -Key 'Dashboard'
             Start-WinWardenAuditJob -WithPreflight
+            if (Get-WinWardenSetting -Name CheckUpdates -Default $false) { Start-WinWardenUpdateCheck -Quiet }
         })
     [void]$script:G.Win.ShowDialog()
     $timer.Stop()

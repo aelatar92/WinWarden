@@ -172,3 +172,29 @@ function Format-WinWardenDnsState {
     return ($parts -join '; ')
 }
 #endregion
+
+#region FirewallRuleState -----------------------------------------------------------------------
+# { "Type": "FirewallRuleState", "Name": "<rule internal name>", "Enabled": false }  - enable/disable an existing rule.
+function Get-WinWardenFirewallRuleStateState {
+    param([Parameter(Mandatory)]$Action, [string]$UserRoot)
+    $r = Get-NetFirewallRule -Name $Action.Name -ErrorAction SilentlyContinue
+    if (-not $r) { return [pscustomobject]@{ Exists = $false } }
+    return [pscustomobject]@{ Exists = $true; Enabled = ([string]$r.Enabled -eq 'True') }
+}
+function Test-WinWardenFirewallRuleStateApplied {
+    param([Parameter(Mandatory)]$Action, [string]$UserRoot)
+    $s = Get-WinWardenFirewallRuleStateState -Action $Action
+    if (-not $s.Exists) { return $null }
+    return ($s.Enabled -eq [bool]$Action.Enabled)
+}
+function Invoke-WinWardenFirewallRuleStateApply {
+    param([Parameter(Mandatory)]$Action, [string]$UserRoot)
+    Set-NetFirewallRule -Name $Action.Name -Enabled $(if ($Action.Enabled) { 'True' } else { 'False' }) -ErrorAction Stop
+}
+function Restore-WinWardenFirewallRuleStateState {
+    param([Parameter(Mandatory)]$Action, [Parameter(Mandatory)]$State, [string]$UserRoot)
+    if ($State.Exists) { Set-NetFirewallRule -Name $Action.Name -Enabled $(if ($State.Enabled) { 'True' } else { 'False' }) -ErrorAction SilentlyContinue }
+}
+function Get-WinWardenFirewallRuleStateDescription { param($Action) @{ Target = "Firewall rule '$($Action.DisplayName)'"; New = $(if ($Action.Enabled) { 'enabled' } else { 'disabled' }) } }
+function Format-WinWardenFirewallRuleStateState { param($State) if (-not $State.Exists) { '(absent)' } elseif ($State.Enabled) { 'enabled' } else { 'disabled' } }
+#endregion

@@ -145,4 +145,19 @@ namespace WinWarden
         private bool _sel;
         public bool IsSelected { get { return _sel; } set { if (_sel != value) { _sel = value; Raise("IsSelected"); } } }
     }
+    /// <summary>Row of the privacy cleaner.</summary>
+    public class CleanVM : Bindable
+    {
+        public string Id { get; set; }
+        public string Group { get; set; }
+        public string Name { get; set; }
+        public int Items { get; set; }
+        public double SizeMB { get; set; }
+        public string Note { get; set; }
+        public string Blocked { get; set; }
+        public bool CanClean { get { return string.IsNullOrEmpty(Blocked); } }
+        public string ItemsText { get { return Items < 0 ? "?" : Items.ToString(); } }
+        private bool _sel;
+        public bool IsSelected { get { return _sel; } set { if (_sel != value) { _sel = value && CanClean; Raise("IsSelected"); } } }
+    }
 }

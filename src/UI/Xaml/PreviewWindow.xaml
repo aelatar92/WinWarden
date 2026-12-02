@@ -41,6 +41,7 @@
         </Border>
         <TextBlock Grid.Row="3" x:Name="PvNotes" Style="{StaticResource Muted}" Margin="0,10,0,0"/>
         <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <CheckBox x:Name="PvBench" Content="Measure performance first (10 s)" VerticalAlignment="Center" Margin="0,0,18,0"/>
             <Button x:Name="PvCancel" Content="Close" Margin="0,0,8,0" IsCancel="True"/>
             <Button x:Name="PvApply" Content="Apply now" Style="{StaticResource AccentBtn}" Padding="24,6"/>
         </StackPanel>

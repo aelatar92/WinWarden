@@ -6,7 +6,7 @@
     (no ternary, no null-coalescing, no pipeline chain operators).
 #>
 
-$script:WinWardenVersion = '1.0.0'
+$script:WinWardenVersion = '1.1.0'
 
 # Root of the source tree when running from src\ (dev mode). In the compiled build this
 # is the folder that holds WinWarden.ps1, and resources come from $script:WinWardenEmbedded instead.

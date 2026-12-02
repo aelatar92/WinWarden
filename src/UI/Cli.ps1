@@ -26,6 +26,14 @@ USAGE
   WinWarden.cmd -Undo -Session <id>              Undo a whole session
   WinWarden.cmd -UndoAll                         Undo every WinWarden change (original state)
   WinWarden.cmd -DriftCheck [-Fix]               Find tweaks Windows reverted (and re-apply them)
+  WinWarden.cmd -Monitor [-Seconds 60]           Watch which programs contact trackers
+  WinWarden.cmd -SecurityAudit [-Out r.html]     Security posture score with fixes
+  WinWarden.cmd -Clean all|<ids> [-DryRun]        Remove privacy traces (browsers, recent files...)
+  WinWarden.cmd -Shred <path>                    Overwrite and delete files
+  WinWarden.cmd -CheckUpdate | -Update           Check GitHub for a new version / install it
+  WinWarden.cmd -Fleet -Computers a,b -Config f.json [-Audit|-DryRun]   Run on other PCs (WinRM)
+  WinWarden.cmd -Benchmark [-Label Before] | -BenchmarkCompare id1,id2
+  WinWarden.cmd -AllowApp <exe>                  Allow a program (also in Lockdown mode)
   WinWarden.cmd -Repair Net.FlushDns             Run a repair
   WinWarden.cmd -Tool Net.Connectivity [-Out r.html]  Run a diagnostic tool
   WinWarden.cmd -BlockApp C:\path\app.exe | -UnblockApp app.exe
@@ -148,9 +156,18 @@ function Invoke-WinWardenCli {
     }
 
     if ($P.Audit) {
+        if ($P.Json) { $script:WinWardenConsole = $false }
         $a = @(Invoke-WinWardenAudit -Target (Get-WinWardenTargetFromParams -P $P))
         if ($P.Category) { $a = @($a | Where-Object { $_.Category -eq $P.Category }) }
         $tw = @($a | Where-Object { $_.Kind -eq 'Tweak' })
+        if ($P.Json) {
+            # Written straight to stdout so it is not mixed into this function's return value (the exit code).
+            $doc = [pscustomobject]@{ Computer = $env:COMPUTERNAME; Version = $script:WinWardenVersion; Score = (Get-WinWardenPrivacyScore -Audit $a)
+                Applied = @($tw | Where-Object Status -eq 'Applied').Count; Total = @($tw | Where-Object Status -ne 'Unsupported').Count
+                Items = @($tw | Select-Object Id, Status) }
+            [Console]::Out.WriteLine(($doc | ConvertTo-Json -Depth 4 -Compress))
+            return 0
+        }
         Write-WinWardenTable -Rows $tw -Property Category, Status, Risk, Title, Id
         Write-Host ("Privacy score: {0}/100  |  Applied {1}, partial {2}, not applied {3}, unsupported {4}" -f (Get-WinWardenPrivacyScore -Audit $a),
             @($tw | Where-Object Status -eq 'Applied').Count, @($tw | Where-Object Status -eq 'Partial').Count,
@@ -158,6 +175,92 @@ function Invoke-WinWardenCli {
         if ($P.Out) { ConvertTo-WinWardenHtml -Title 'WinWarden audit' -Sections @(@{ Title = 'Tweaks'; Rows = @($tw | Select-Object Category, Title, Status, Risk, Id) }) | Set-Content -LiteralPath $P.Out -Encoding UTF8; Write-Host "Saved $($P.Out)" }
         return 0
     }
+
+    if ($P.Monitor) {
+        $rows = @(Invoke-WinWardenMonitor -Seconds $P.Seconds)
+        $tr = @($rows | Where-Object { $_.Category })
+        Write-Host "`n$($rows.Count) connection(s), $($tr.Count) to known trackers." -ForegroundColor Cyan
+        Write-WinWardenTable -Rows $tr -Property Process, Host, Port, Category, Owner, Hits
+        if ($P.Out) { ConvertTo-WinWardenHtml -Title 'WinWarden live monitor' -Sections @(@{ Title = 'Connections'; Rows = @($rows | Select-Object Process, Host, Remote, Port, Category, Owner, Hits, Path) }) | Set-Content -LiteralPath $P.Out -Encoding UTF8 }
+        return 0
+    }
+
+    if ($P.SecurityAudit) {
+        if ($P.Json) { $script:WinWardenConsole = $false }   # keep stdout pure JSON
+        $r = Invoke-WinWardenSecurityAudit
+        if ($P.Json) { [Console]::Out.WriteLine(($r | ConvertTo-Json -Depth 4 -Compress)); return 0 }
+        Write-WinWardenTable -Rows @($r.Checks | Sort-Object @{ e = { @{ Fail = 0; Unknown = 1; Pass = 2 }[$_.Status] } }) -Property Status, Severity, Title, Detail, Fix
+        Write-Host "Security score: $($r.Score)/100  |  passed $($r.Passed), failed $($r.Failed), unknown $($r.Unknown)" -ForegroundColor Cyan
+        $fixes = @($r.Checks | Where-Object { $_.Fix -and $_.Status -eq 'Fail' } | ForEach-Object { $_.Fix })
+        if ($fixes) { Write-Host "Fix with: WinWarden.cmd -Apply $($fixes -join ',')" -ForegroundColor Yellow }
+        if ($P.Out) { Export-WinWardenSecurityAudit -Audit $r -Path $P.Out; Write-Host "Saved $($P.Out)" }
+        return 0
+    }
+
+    if ($P.Clean) {
+        $ids = @($P.Clean | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+        $m = @(Invoke-WinWardenClean -Id $ids -DryRun)
+        Write-WinWardenTable -Rows $m -Property Id, Items, SizeMB, Blocked, Note
+        if ($P.DryRun) { Write-Host 'Dry run: nothing was removed.' -ForegroundColor Cyan; return 0 }
+        if (-not $P.Silent) { $a = Read-Host 'Permanently remove these traces? This cannot be undone. (y/n)'; if ($a -notmatch '^[Yy]') { return 2 } }
+        $r = @(Invoke-WinWardenClean -Id $ids)
+        Write-WinWardenTable -Rows $r -Property Name, Result, Removed, FreedMB, Detail
+        if (@($r | Where-Object Result -eq 'Error').Count) { return 1 } else { return 0 }
+    }
+
+    if ($P.Shred) {
+        $paths = @($P.Shred | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+        if (-not $P.Silent) {
+            Write-Host 'Files will be overwritten and deleted. They cannot be recovered. (On SSDs and cloud-synced folders old copies may survive.)' -ForegroundColor Yellow
+            $a = Read-Host "Shred $($paths.Count) path(s)? (y/n)"; if ($a -notmatch '^[Yy]') { return 2 }
+        }
+        $r = Remove-WinWardenSecureFile -Path $paths
+        Write-Host "Shredded $($r.Shredded) file(s)." -ForegroundColor Green
+        if ($r.Failed) { $r.Failed | ForEach-Object { Write-Host "  failed: $_" -ForegroundColor Red }; return 1 }
+        return 0
+    }
+
+    if ($P.CheckUpdate -or $P.Update) {
+        if ($P.Update) {
+            $r = Update-WinWarden
+            if ($r.Updated) { Write-Host "Updated to $($r.Latest). Start WinWarden again." -ForegroundColor Green } else { Write-Host "Already up to date ($($r.Current))." -ForegroundColor Green }
+        } else {
+            $r = Test-WinWardenUpdate
+            if ($r.Available) { Write-Host "Update available: $($r.Current) -> $($r.Latest)  ($($r.Url))  - run WinWarden.cmd -Update" -ForegroundColor Yellow } else { Write-Host "WinWarden $($r.Current) is up to date." -ForegroundColor Green }
+        }
+        return 0
+    }
+
+    if ($P.Fleet) {
+        if (-not $P.Computers) { Write-Host '-Fleet needs -Computers pc1,pc2' -ForegroundColor Red; return 2 }
+        $mode = if ($P.Audit) { 'Audit' } elseif ($P.DryRun) { 'DryRun' } else { 'Apply' }
+        $pcs = @($P.Computers | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+        if ($mode -eq 'Apply' -and -not $P.Silent) { $a = Read-Host "Apply '$($P.Config)' on $($pcs.Count) computer(s)? (y/n)"; if ($a -notmatch '^[Yy]') { return 2 } }
+        $cred = if ($P.Silent) { $null } else { Get-Credential -Message 'Administrator account for the remote computers (Cancel = use your current account)' }
+        $r = Invoke-WinWardenFleet -ComputerName $pcs -Mode $mode -ConfigPath $P.Config -Credential $cred -AcceptRisk:([bool]$P.AcceptRisk)
+        Write-WinWardenTable -Rows $r.Results -Property Computer, Status, ExitCode, Score, Applied, Detail
+        Write-Host "Report: $($r.Report)"
+        if (@($r.Results | Where-Object { $_.Status -notlike 'OK*' }).Count) { return 1 } else { return 0 }
+    }
+
+    if ($P.Benchmark) {
+        $m = Measure-WinWardenPerformance -Label $(if ($P.Label) { $P.Label } else { 'Measurement' })
+        Write-WinWardenTable -Rows @($script:WinWardenBenchMetrics.Keys | ForEach-Object { [pscustomobject]@{ Metric = $script:WinWardenBenchMetrics[$_].Label; Value = $m.Metrics.$_ } }) -Property Metric, Value
+        Write-Host "Saved as $($m.Id). Compare later with: WinWarden.cmd -BenchmarkCompare $($m.Id),<other id>" -ForegroundColor Cyan
+        return 0
+    }
+
+    if ($P.BenchmarkCompare) {
+        $ids = @($P.BenchmarkCompare | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+        $all = Get-WinWardenBenchmarks
+        if ($ids.Count -ne 2) { Write-WinWardenTable -Rows $all -Property Id, Label, Time; Write-Host 'Give two ids: -BenchmarkCompare <before>,<after>' -ForegroundColor Yellow; return 2 }
+        $b = $all | Where-Object Id -eq $ids[0]; $a = $all | Where-Object Id -eq $ids[1]
+        if (-not $b -or -not $a) { Write-Host 'Unknown measurement id.' -ForegroundColor Red; return 2 }
+        Write-WinWardenTable -Rows @(Compare-WinWardenBenchmark -Before $b -After $a) -Property Metric, Before, After, Change, ChangePercent, Better
+        return 0
+    }
+
+    if ($P.AllowApp) { Set-WinWardenAppFirewall -Program $P.AllowApp -Mode Allow | Out-Null; Add-WinWardenLockdownAllow -Program $P.AllowApp; return 0 }
 
     if ($P.Sessions) {
         Write-WinWardenTable -Rows (Get-WinWardenSessions | Select-Object -First 30) -Property Id, Mode, Status, Profile, Target, Created
