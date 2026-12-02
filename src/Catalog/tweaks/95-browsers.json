@@ -1,0 +1,127 @@
+{
+  "Category": "Browsers",
+  "Title": "Browser Hardening",
+  "Icon": "",
+  "Order": 95,
+  "Groups": ["Firefox", "Chrome", "Brave"],
+  "Items": [
+    {
+      "Id": "Browser.FirefoxTelemetry", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Firefox", "Requires": ["Firefox"],
+      "Title": "Firefox: disable telemetry and studies",
+      "Description": "Turns off Firefox telemetry, Shield studies, the default-browser agent and the 'Firefox account' and Pocket promotions (enterprise policies, visible in about:policies).",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox", "Name": "DisableTelemetry", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox", "Name": "DisableFirefoxStudies", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox", "Name": "DisableDefaultBrowserAgent", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox", "Name": "DisablePocket", "Value": 1 }
+      ]
+    },
+    {
+      "Id": "Browser.FirefoxTracking", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Firefox", "Requires": ["Firefox"],
+      "Title": "Firefox: strict tracking protection",
+      "Description": "Enables Enhanced Tracking Protection including cryptomining and fingerprinting blockers, and sends 'Do Not Track'.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox\\EnableTrackingProtection", "Name": "Value", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox\\EnableTrackingProtection", "Name": "Cryptomining", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox\\EnableTrackingProtection", "Name": "Fingerprinting", "Value": 1 }
+      ]
+    },
+    {
+      "Id": "Browser.FirefoxSponsored", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Firefox", "Requires": ["Firefox"],
+      "Title": "Firefox: remove sponsored content",
+      "Description": "Removes sponsored shortcuts, sponsored stories and Pocket recommendations from the new tab page, and sponsored suggestions in the address bar.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox\\FirefoxHome", "Name": "SponsoredTopSites", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox\\FirefoxHome", "Name": "SponsoredPocket", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox\\FirefoxHome", "Name": "Pocket", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox\\FirefoxSuggest", "Name": "SponsoredSuggestions", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox\\FirefoxSuggest", "Name": "ImproveSuggest", "Value": 0 }
+      ]
+    },
+    {
+      "Id": "Browser.FirefoxDoH", "Kind": "Tweak", "Risk": "Moderate", "Group": "Firefox", "Requires": ["Firefox"],
+      "Title": "Firefox: encrypted DNS (DoH) via Quad9",
+      "Description": "Forces DNS over HTTPS in Firefox using Quad9 (no logging, malware blocking).",
+      "Warnings": ["Corporate or parental-control DNS filtering is bypassed inside Firefox."],
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox\\DNSOverHTTPS", "Name": "Enabled", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox\\DNSOverHTTPS", "Name": "ProviderURL", "Kind": "String", "Value": "https://dns.quad9.net/dns-query" }
+      ]
+    },
+
+    {
+      "Id": "Browser.ChromeTelemetry", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Chrome", "Requires": ["Chrome"],
+      "Title": "Chrome: disable usage reporting",
+      "Description": "Stops usage statistics, crash reports, URL-keyed data collection and Chrome Cleanup reporting from being sent to Google (visible in chrome://policy).",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "MetricsReportingEnabled", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "UrlKeyedAnonymizedDataCollectionEnabled", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "ChromeCleanupReportingEnabled", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "UserFeedbackAllowed", "Value": 0 }
+      ]
+    },
+    {
+      "Id": "Browser.ChromeAdTopics", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Chrome", "Requires": ["Chrome"],
+      "Title": "Chrome: disable Privacy Sandbox ad tracking",
+      "Description": "Turns off Ad Topics, site-suggested ads and ad measurement - the interest profiling Chrome builds from your browsing.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "PrivacySandboxAdTopicsEnabled", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "PrivacySandboxSiteEnabledAdsEnabled", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "PrivacySandboxAdMeasurementEnabled", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "PrivacySandboxPromptEnabled", "Value": 0 }
+      ]
+    },
+    {
+      "Id": "Browser.ChromeAI", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Chrome", "Requires": ["Chrome"],
+      "Title": "Chrome: disable Gemini and AI features",
+      "Description": "Disables Gemini in Chrome, AI mode, 'Help me write', AI history search, tab compare, the on-device AI model and other generative features.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "GeminiSettings", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "AIModeSettings", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "HelpMeWriteSettings", "Value": 2 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "HistorySearchSettings", "Value": 2 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "TabCompareSettings", "Value": 2 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "CreateThemesSettings", "Value": 2 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "DevToolsGenAiSettings", "Value": 2 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "GenAILocalFoundationalModelSettings", "Value": 1 }
+      ]
+    },
+    {
+      "Id": "Browser.ChromeThirdPartyCookies", "Kind": "Tweak", "Risk": "Moderate", "Group": "Chrome", "Requires": ["Chrome"],
+      "Title": "Chrome: block third-party cookies",
+      "Description": "Blocks cross-site tracking cookies.",
+      "Warnings": ["Some sign-ins (embedded logins, payment pages, comment widgets) may stop working until you allow the site."],
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "BlockThirdPartyCookies", "Value": 1 } ]
+    },
+    {
+      "Id": "Browser.ChromeDoH", "Kind": "Tweak", "Risk": "Safe", "Group": "Chrome", "Requires": ["Chrome"],
+      "Title": "Chrome: encrypted DNS when available",
+      "Description": "Chrome upgrades to DNS over HTTPS automatically whenever your DNS provider supports it.",
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "DnsOverHttpsMode", "Kind": "String", "Value": "automatic" } ]
+    },
+
+    {
+      "Id": "Browser.BraveBloat", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Brave", "Requires": ["Brave"],
+      "Title": "Brave: remove crypto and extras",
+      "Description": "Disables Brave Rewards, Wallet, VPN, Talk, News and the Leo AI chat.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave", "Name": "BraveRewardsDisabled", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave", "Name": "BraveWalletDisabled", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave", "Name": "BraveVPNDisabled", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave", "Name": "BraveTalkDisabled", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave", "Name": "BraveNewsDisabled", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave", "Name": "BraveAIChatEnabled", "Value": 0 }
+      ]
+    },
+    {
+      "Id": "Browser.BraveTelemetry", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Brave", "Requires": ["Brave"],
+      "Title": "Brave: disable usage reporting",
+      "Description": "Turns off Brave's privacy-preserving product analytics (P3A), daily usage ping and crash reports.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave", "Name": "BraveP3AEnabled", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave", "Name": "BraveStatsPingEnabled", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave", "Name": "MetricsReportingEnabled", "Value": 0 }
+      ]
+    }
+  ]
+}

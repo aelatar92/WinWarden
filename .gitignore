@@ -1,0 +1,9 @@
+# Build output: published as GitHub Release assets, not committed
+dist/
+# Local runtime data / editors
+*.log
+*.tmp
+.vs/
+.vscode/
+Thumbs.db
+desktop.ini

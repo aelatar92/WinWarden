@@ -1,0 +1,36 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- WinWarden "cyber" palette: near-black navy, neon accent. The accent brushes are replaced at runtime
+         (Settings > Accent: cyan / green / magenta), everything else is fixed. -->
+    <Color x:Key="AccentColor">#00E5FF</Color>
+    <SolidColorBrush x:Key="Accent" Color="#00E5FF"/>
+    <SolidColorBrush x:Key="AccentFg" Color="#00131A"/>
+    <SolidColorBrush x:Key="AccentSoft" Color="#0A2A33"/>
+    <SolidColorBrush x:Key="AccentLine" Color="#0F4A57"/>
+
+    <SolidColorBrush x:Key="Bg" Color="#060A10"/>
+    <SolidColorBrush x:Key="Surface" Color="#0B111A"/>
+    <SolidColorBrush x:Key="Surface2" Color="#101925"/>
+    <SolidColorBrush x:Key="Hover" Color="#152133"/>
+    <SolidColorBrush x:Key="Line" Color="#1A283B"/>
+    <SolidColorBrush x:Key="Fg" Color="#D6E2F2"/>
+    <SolidColorBrush x:Key="FgMuted" Color="#7A8BA3"/>
+    <SolidColorBrush x:Key="FgDim" Color="#4E5D72"/>
+
+    <SolidColorBrush x:Key="Ok" Color="#39FF88"/>
+    <SolidColorBrush x:Key="OkSoft" Color="#0A2619"/>
+    <SolidColorBrush x:Key="Warn" Color="#FFB020"/>
+    <SolidColorBrush x:Key="WarnSoft" Color="#2B1F08"/>
+    <SolidColorBrush x:Key="Err" Color="#FF3D71"/>
+    <SolidColorBrush x:Key="ErrSoft" Color="#2E0E1A"/>
+
+    <LinearGradientBrush x:Key="SidebarBg" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#0A1018" Offset="0"/>
+        <GradientStop Color="#070B12" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="HeaderBg" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#08101A" Offset="0"/>
+        <GradientStop Color="#0B1522" Offset="0.6"/>
+        <GradientStop Color="#08101A" Offset="1"/>
+    </LinearGradientBrush>
+</ResourceDictionary>

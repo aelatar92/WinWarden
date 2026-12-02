@@ -1,0 +1,37 @@
+{
+  "Category": "Features",
+  "Title": "Windows Features",
+  "Icon": "",
+  "Order": 90,
+  "Groups": ["Optional features"],
+  "Items": [
+    {
+      "Id": "Feat.Sandbox", "Kind": "Tweak", "Risk": "Safe", "Group": "Optional features", "RequiresReboot": true, "Requires": ["NotHome"],
+      "Title": "Windows Sandbox",
+      "Description": "A disposable virtual desktop for testing unknown programs safely (and for testing WinWarden itself). Pro/Enterprise only; needs virtualization enabled in BIOS.",
+      "Actions": [ { "Type": "Feature", "FeatureName": "Containers-DisposableClientVM", "State": "Enabled" } ]
+    },
+    {
+      "Id": "Feat.WSL", "Kind": "Tweak", "Risk": "Safe", "Group": "Optional features", "RequiresReboot": true,
+      "Title": "Windows Subsystem for Linux",
+      "Description": "Enables WSL and the Virtual Machine Platform. Install a distribution afterwards with 'wsl --install'.",
+      "Actions": [
+        { "Type": "Feature", "FeatureName": "Microsoft-Windows-Subsystem-Linux", "State": "Enabled" },
+        { "Type": "Feature", "FeatureName": "VirtualMachinePlatform", "State": "Enabled" }
+      ]
+    },
+    {
+      "Id": "Feat.HyperV", "Kind": "Tweak", "Risk": "Safe", "Group": "Optional features", "RequiresReboot": true, "Requires": ["NotHome"],
+      "Title": "Hyper-V",
+      "Description": "Microsoft's hypervisor and management tools for running virtual machines. Pro/Enterprise only.",
+      "Warnings": ["Other hypervisors (old VirtualBox/VMware versions) may run slower with Hyper-V enabled."],
+      "Actions": [ { "Type": "Feature", "FeatureName": "Microsoft-Hyper-V-All", "State": "Enabled" } ]
+    },
+    {
+      "Id": "Feat.DotNet35", "Kind": "Tweak", "Risk": "Safe", "Group": "Optional features",
+      "Title": ".NET Framework 3.5",
+      "Description": "Required by many older programs and games. Downloads from Windows Update.",
+      "Actions": [ { "Type": "Feature", "FeatureName": "NetFx3", "State": "Enabled" } ]
+    }
+  ]
+}

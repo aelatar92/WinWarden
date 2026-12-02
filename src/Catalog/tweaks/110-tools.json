@@ -1,0 +1,33 @@
+{
+  "Category": "Tools",
+  "Title": "System Tools",
+  "Icon": "",
+  "Order": 110,
+  "Groups": ["Privacy tools", "Hardware", "Backup"],
+  "Items": [
+    { "Id": "Tool.PrivacyScore", "Kind": "Tool", "Risk": "Safe", "Group": "Privacy tools", "Handler": "PrivacyScore",
+      "Title": "Privacy score", "Description": "Scores this PC from 0 to 100 based on the recommended privacy tweaks and lists what is still open." },
+    { "Id": "Tool.AppPermissions", "Kind": "Tool", "Risk": "Safe", "Group": "Privacy tools", "Handler": "AppPermissions",
+      "Title": "Camera, microphone & location access", "Description": "Which apps used your camera, microphone or location, and when they last did. Access can be revoked per app." },
+    { "Id": "Tool.StartupManager", "Kind": "Tool", "Risk": "Safe", "Group": "Privacy tools", "Handler": "StartupItems",
+      "Title": "Startup programs", "Description": "Everything that starts with Windows (Run keys and Startup folders) with its enabled state. Items can be disabled and re-enabled." },
+    { "Id": "Tool.TasksInspector", "Kind": "Tool", "Risk": "Safe", "Group": "Privacy tools", "Handler": "ThirdPartyTasks",
+      "Title": "Third-party scheduled tasks", "Description": "Scheduled tasks not created by Microsoft, flagging those that run scripts from temp or user folders." },
+    { "Id": "Tool.SystemReport", "Kind": "Tool", "Risk": "Safe", "Group": "Hardware", "Handler": "SystemReport",
+      "Title": "System report", "Description": "CPU, memory, motherboard, BIOS, TPM, Secure Boot and Windows details." },
+    { "Id": "Tool.DiskHealth", "Kind": "Tool", "Risk": "Safe", "Group": "Hardware", "Handler": "DiskHealth",
+      "Title": "Disk health", "Description": "Health status, wear, temperature and error counters of physical disks, plus TRIM status." },
+    { "Id": "Tool.BatteryReport", "Kind": "Tool", "Risk": "Safe", "Group": "Hardware", "Handler": "BatteryReport", "Requires": ["Laptop"],
+      "Title": "Battery report", "Description": "Design capacity vs. current full-charge capacity (battery wear) and recent usage, from powercfg." },
+    { "Id": "Tool.CrashAnalyzer", "Kind": "Tool", "Risk": "Safe", "Group": "Hardware", "Handler": "CrashAnalyzer",
+      "Title": "Crash analyzer", "Description": "Recent blue screens with their stop codes, unexpected shutdowns and application crashes from the last 30 days." },
+    { "Id": "Tool.DriverBackup", "Kind": "Repair", "Risk": "Safe", "Group": "Backup", "Handler": "DriverBackup",
+      "Title": "Back up drivers", "Description": "Exports every third-party driver to %ProgramData%\\WinWarden\\Backups\\Drivers-<date>. Very useful before reinstalling Windows." },
+    { "Id": "Tool.RestorePoints", "Kind": "Tool", "Risk": "Safe", "Group": "Backup", "Handler": "RestorePoints",
+      "Title": "Restore points", "Description": "Lists System Restore points with their date and description." },
+    { "Id": "Tool.ExportAssociations", "Kind": "Repair", "Risk": "Safe", "Group": "Backup", "Handler": "ExportAssociations",
+      "Title": "Export default app associations", "Description": "Saves which app opens which file type to an XML file in the Backups folder." },
+    { "Id": "Tool.EnvironmentReport", "Kind": "Tool", "Risk": "Safe", "Group": "Backup", "Handler": "EnvironmentReport",
+      "Title": "Support report", "Description": "One report with system details, preflight results, applied tweaks and recent WinWarden errors - to share when asking for help." }
+  ]
+}

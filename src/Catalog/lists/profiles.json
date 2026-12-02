@@ -1,0 +1,39 @@
+{
+  "Profiles": [
+    {
+      "Name": "Balanced",
+      "Description": "Every recommended Safe tweak. Nothing that can break a Microsoft service.",
+      "IncludeRecommended": true, "MaxRisk": "Safe"
+    },
+    {
+      "Name": "Privacy",
+      "Description": "Maximum privacy: every recommended tweak up to Moderate risk, plus telemetry firewall blocking, location off and hidden recent files.",
+      "IncludeRecommended": true, "MaxRisk": "Moderate",
+      "Add": ["Privacy.BlockDiagTrackFirewall", "Privacy.LocationServices", "Privacy.RecentFiles", "UI.ExplorerThisPC", "Net.Dns.Quad9"]
+    },
+    {
+      "Name": "Gaming",
+      "Description": "Recommended Safe tweaks plus low-latency gaming settings. Keeps Xbox services working.",
+      "IncludeRecommended": true, "MaxRisk": "Moderate",
+      "Add": ["Perf.GameDVR", "Perf.GPUScheduling", "UI.MouseAcceleration", "UI.StickyKeysShortcut", "Net.AdapterPowerSaving"],
+      "Remove": ["Privacy.DisableDiagTrack"]
+    },
+    {
+      "Name": "Work",
+      "Description": "Recommended Safe tweaks for an office PC; keeps search indexing and Outlook search intact.",
+      "IncludeRecommended": true, "MaxRisk": "Safe",
+      "Add": ["UI.ExplorerExtensions", "Perf.LongPaths", "Updates.ActiveHours", "UI.EndTask"]
+    },
+    {
+      "Name": "Laptop",
+      "Description": "Recommended Safe tweaks; avoids anything that costs battery life.",
+      "IncludeRecommended": true, "MaxRisk": "Safe",
+      "Add": ["Perf.StartupDelay"]
+    },
+    {
+      "Name": "Minimal",
+      "Description": "Only telemetry and ads - the smallest possible footprint.",
+      "IncludeRecommended": true, "MaxRisk": "Safe", "Categories": ["Privacy", "Ads"]
+    }
+  ]
+}

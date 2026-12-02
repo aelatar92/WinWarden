@@ -1,0 +1,128 @@
+<#
+    Core/StateStore.ps1 : sessions, snapshots and journals.
+
+    %ProgramData%\WinWarden\Sessions\<id>\
+        session.json    metadata: mode, items, target, status, summary, undone items
+        snapshot.json   state of every action BEFORE it was changed (the source of truth for Undo)
+        journal.jsonl   one line per executed step with its result
+#>
+
+function New-WinWardenSession {
+    param(
+        [Parameter(Mandatory)][ValidateSet('Apply', 'Undo', 'Revert', 'Repair')][string]$Mode,
+        [string[]]$Items = @(),
+        [string]$ProfileName,
+        [string]$Target = 'Current',
+        [string]$Parent
+    )
+    $id = New-WinWardenId
+    $dir = Join-Path (Get-WinWardenDataPath -Child Sessions) $id
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $s = [ordered]@{
+        Id = $id; Mode = $Mode; Created = (Get-Date).ToString('o'); Finished = $null
+        Computer = $env:COMPUTERNAME; User = "$env:USERDOMAIN\$env:USERNAME"; Target = $Target
+        Profile = $ProfileName; Parent = $Parent; Items = @($Items); Status = 'Running'
+        RestorePoint = $null; Summary = $null; UndoneItems = @(); WinWarden = $script:WinWardenVersion
+    }
+    Save-WinWardenJson -InputObject $s -Path (Join-Path $dir 'session.json')
+    $script:WinWardenSnapshot = New-Object System.Collections.Generic.List[object]
+    return [pscustomobject]@{ Id = $id; Dir = $dir; Meta = $s }
+}
+
+function Update-WinWardenSession {
+    param([Parameter(Mandatory)]$Session, [hashtable]$Set)
+    foreach ($k in $Set.Keys) { $Session.Meta[$k] = $Set[$k] }
+    Save-WinWardenJson -InputObject $Session.Meta -Path (Join-Path $Session.Dir 'session.json')
+}
+
+function Add-WinWardenSnapshotEntry {
+    <# Appends a captured state and rewrites snapshot.json immediately, so a crash mid-run is still undoable. #>
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)]$Entry)
+    $script:WinWardenSnapshot.Add($Entry)
+    Save-WinWardenJson -InputObject $script:WinWardenSnapshot.ToArray() -Path (Join-Path $Session.Dir 'snapshot.json') -Depth 15
+}
+
+function Add-WinWardenJournal {
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][hashtable]$Entry)
+    $Entry.Time = (Get-Date).ToString('o')
+    $line = ([pscustomobject]$Entry | ConvertTo-Json -Depth 8 -Compress)
+    [IO.File]::AppendAllText((Join-Path $Session.Dir 'journal.jsonl'), $line + [Environment]::NewLine, (New-Object Text.UTF8Encoding($false)))
+}
+
+function Get-WinWardenSessions {
+    <# All sessions, newest first. #>
+    $root = Get-WinWardenDataPath -Child Sessions
+    $out = foreach ($d in Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue) {
+        $f = Join-Path $d.FullName 'session.json'
+        if (Test-Path -LiteralPath $f) {
+            try { $m = Read-WinWardenJson -Path $f; $m | Add-Member -NotePropertyName Dir -NotePropertyValue $d.FullName -Force; $m } catch { }
+        }
+    }
+    return @($out | Sort-Object Created -Descending)
+}
+
+function Get-WinWardenSession {
+    param([Parameter(Mandatory)][string]$Id)
+    $dir = Join-Path (Get-WinWardenDataPath -Child Sessions) $Id
+    $f = Join-Path $dir 'session.json'
+    if (-not (Test-Path -LiteralPath $f)) { throw "Session '$Id' not found." }
+    $meta = Read-WinWardenJson -Path $f
+    $snapFile = Join-Path $dir 'snapshot.json'
+    $snap = @()
+    if (Test-Path -LiteralPath $snapFile) { $snap = @(Read-WinWardenJson -Path $snapFile) }
+    $journal = @()
+    $jf = Join-Path $dir 'journal.jsonl'
+    if (Test-Path -LiteralPath $jf) { $journal = @(Get-Content -LiteralPath $jf -Encoding UTF8 | ForEach-Object { $_ | ConvertFrom-Json }) }
+    return [pscustomobject]@{ Id = $Id; Dir = $dir; Meta = $meta; Snapshot = $snap; Journal = $journal }
+}
+
+function Set-WinWardenSessionItemsUndone {
+    param([Parameter(Mandatory)][string]$Id, [string[]]$ItemIds)
+    $dir = Join-Path (Get-WinWardenDataPath -Child Sessions) $Id
+    $f = Join-Path $dir 'session.json'
+    $m = Read-WinWardenJson -Path $f
+    $h = [ordered]@{}; foreach ($p in $m.PSObject.Properties) { $h[$p.Name] = $p.Value }
+    $h.UndoneItems = @(@($m.UndoneItems) + $ItemIds | Where-Object { $_ } | Select-Object -Unique)
+    Save-WinWardenJson -InputObject $h -Path $f
+}
+
+function Find-WinWardenSnapshotForItem {
+    <# Latest Apply session whose snapshot holds this item and where it was not undone yet. #>
+    param([Parameter(Mandatory)][string]$ItemId)
+    foreach ($s in Get-WinWardenSessions) {
+        if ($s.Mode -ne 'Apply' -or $ItemId -notin @($s.Items) -or $ItemId -in @($s.UndoneItems)) { continue }
+        $snapFile = Join-Path $s.Dir 'snapshot.json'
+        if (-not (Test-Path -LiteralPath $snapFile)) { continue }
+        $entries = @(Read-WinWardenJson -Path $snapFile | Where-Object { $_.ItemId -eq $ItemId })
+        if ($entries.Count) { return [pscustomobject]@{ SessionId = $s.Id; Entries = $entries } }
+    }
+    return $null
+}
+
+function New-WinWardenRestorePoint {
+    <#
+        Creates a System Restore point through CIM (works in PowerShell 5.1 and 7).
+        Temporarily lifts the 24-hour creation limit, the same way Sophia Script does.
+    #>
+    param([string]$Description = 'WinWarden - before changes')
+    $srKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
+    try {
+        Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue
+        New-ItemProperty -Path $srKey -Name SystemRestorePointCreationFrequency -PropertyType DWord -Value 0 -Force | Out-Null
+        $r = Invoke-CimMethod -Namespace root/default -ClassName SystemRestore -MethodName CreateRestorePoint `
+            -Arguments @{ Description = $Description; RestorePointType = [uint32]12; EventType = [uint32]100 } -ErrorAction Stop
+        if ($r.ReturnValue -ne 0) { throw "CreateRestorePoint returned $($r.ReturnValue)" }
+        Write-WinWardenLog -Component 'Safety' -Level OK -Message "Restore point created: $Description"
+        return $true
+    } catch {
+        Write-WinWardenLog -Component 'Safety' -Level WARN -Message "Restore point could not be created: $($_.Exception.Message)"
+        return $false
+    } finally {
+        Remove-ItemProperty -Path $srKey -Name SystemRestorePointCreationFrequency -ErrorAction SilentlyContinue
+    }
+}
+
+function Get-WinWardenRestorePoints {
+    try { return @(Get-CimInstance -Namespace root/default -ClassName SystemRestore -ErrorAction Stop | Sort-Object SequenceNumber -Descending) }
+    catch { return @() }
+}

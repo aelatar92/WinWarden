@@ -1,0 +1,51 @@
+<#
+    Actions/Dispatch.ps1 : one entry point per verb, routed to the action type implementation.
+
+    Every action type <T> implements:
+      Get-WinWarden<T>State        current state (serialisable, stored in the snapshot)
+      Test-WinWarden<T>Applied     $true / $false / $null (not present or not testable)
+      Invoke-WinWarden<T>Apply     apply the desired state
+      Restore-WinWarden<T>State    put a captured state back
+      Get-WinWarden<T>Description  @{ Target; New } for previews
+      Format-WinWarden<T>State     human readable state for previews
+#>
+
+function Test-WinWardenActionIsUserScoped {
+    <# HKCU registry actions run once per targeted user hive; everything else is machine-wide. #>
+    param($Action)
+    return ($Action.Type -eq 'Registry' -and $Action.Path -match '^(HKCU:|HKEY_CURRENT_USER)')
+}
+
+function Invoke-WinWardenActionVerb {
+    param(
+        [Parameter(Mandatory)][ValidateSet('State', 'Test', 'Apply', 'Restore', 'Describe', 'Format')][string]$Verb,
+        [Parameter(Mandatory)]$Action,
+        $State,
+        [string]$UserRoot
+    )
+    $t = $Action.Type
+    switch ($Verb) {
+        'State'    { return (& "Get-WinWarden${t}State" -Action $Action -UserRoot $UserRoot) }
+        'Test'     { return (& "Test-WinWarden${t}Applied" -Action $Action -UserRoot $UserRoot) }
+        'Apply'    { & "Invoke-WinWarden${t}Apply" -Action $Action -UserRoot $UserRoot; return }
+        'Restore'  { & "Restore-WinWarden${t}State" -Action $Action -State $State -UserRoot $UserRoot; return }
+        'Describe' { return (& "Get-WinWarden${t}Description" -Action $Action) }
+        'Format'   { return (& "Format-WinWarden${t}State" -State $State) }
+    }
+}
+
+function Get-WinWardenActionDefaultState {
+    <# Fallback state for Revert when no snapshot exists. $null = cannot revert this action safely. #>
+    param($Action, [string]$UserRoot)
+    switch ($Action.Type) {
+        'Registry' { return (Get-WinWardenRegistryDefaultState -Action $Action -UserRoot $UserRoot) }
+        'Exec' { return [pscustomobject]@{ Applied = $false } }      # Restore runs the Revert code
+        'FirewallRule' { return [pscustomobject]@{ Exists = $false } } # rule did not exist by default
+        'Service' {
+            if ($Action.Default) { return [pscustomobject]@{ Exists = $true; StartupType = $Action.Default } }
+            return $null
+        }
+        'Task' { return [pscustomobject]@{ Exists = $true; State = 'Enabled' } }
+        default { return $null }
+    }
+}

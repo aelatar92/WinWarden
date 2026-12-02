@@ -1,0 +1,101 @@
+{
+  "Category": "Security",
+  "Title": "Security Hardening",
+  "Icon": "",
+  "Order": 50,
+  "Groups": ["Microsoft Defender", "System", "Legacy components"],
+  "Items": [
+    {
+      "Id": "Security.DefenderNetworkProtection", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Microsoft Defender",
+      "Title": "Enable Defender network protection",
+      "Description": "Blocks connections from any app to known phishing, scam and malware hosts (not only in Edge). Requires Microsoft Defender to be the active antivirus.",
+      "Actions": [ { "Type": "Exec", "Label": "Set-MpPreference EnableNetworkProtection",
+        "Apply": "Set-MpPreference -EnableNetworkProtection Enabled -ErrorAction Stop",
+        "Revert": "Set-MpPreference -EnableNetworkProtection Disabled -ErrorAction Stop",
+        "Test": "(Get-MpPreference -ErrorAction Stop).EnableNetworkProtection -eq 1" } ]
+    },
+    {
+      "Id": "Security.DefenderPUA", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Microsoft Defender",
+      "Title": "Block potentially unwanted apps (PUA)",
+      "Description": "Defender blocks adware, bundleware and crypto-miners that are not strictly malware.",
+      "Actions": [ { "Type": "Exec", "Label": "Set-MpPreference PUAProtection",
+        "Apply": "Set-MpPreference -PUAProtection Enabled -ErrorAction Stop",
+        "Revert": "Set-MpPreference -PUAProtection Disabled -ErrorAction Stop",
+        "Test": "(Get-MpPreference -ErrorAction Stop).PUAProtection -eq 1" } ]
+    },
+    {
+      "Id": "Security.DefenderSandbox", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "Microsoft Defender",
+      "Title": "Run Defender in a sandbox",
+      "Description": "Runs the Defender scanning engine inside a sandboxed process, so an exploit in the scanner cannot take over the system.",
+      "Warnings": ["Slightly higher memory use."],
+      "RequiresReboot": true,
+      "Actions": [ { "Type": "Exec", "Label": "MP_FORCE_USE_SANDBOX = 1",
+        "Apply": "[Environment]::SetEnvironmentVariable('MP_FORCE_USE_SANDBOX', '1', 'Machine')",
+        "Revert": "[Environment]::SetEnvironmentVariable('MP_FORCE_USE_SANDBOX', $null, 'Machine')",
+        "Test": "[Environment]::GetEnvironmentVariable('MP_FORCE_USE_SANDBOX', 'Machine') -eq '1'" } ]
+    },
+    {
+      "Id": "Security.LsaProtection", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "System",
+      "Title": "Enable LSA protection",
+      "Description": "Runs the Local Security Authority as a protected process, blocking credential-dumping tools (Mimikatz style). Uses the mode without a UEFI lock, so it stays reversible.",
+      "Warnings": ["Some old drivers, smart-card readers or third-party security plug-ins may stop loading."],
+      "RequiresReboot": true,
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa", "Name": "RunAsPPL", "Value": 2, "Default": { "Delete": true } } ]
+    },
+    {
+      "Id": "Security.WPBT", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "System",
+      "Title": "Disable WPBT (firmware-injected programs)",
+      "Description": "Stops the firmware from silently injecting and running vendor programs at every boot.",
+      "Warnings": ["Vendor anti-theft software (e.g. Absolute/Computrace) delivered through firmware stops working."],
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager", "Name": "DisableWpbtExecution", "Value": 1, "Default": { "Delete": true } } ]
+    },
+    {
+      "Id": "Security.RemoteAssistance", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "System",
+      "Title": "Disable Remote Assistance",
+      "Description": "Nobody can be invited to view or control this PC through Remote Assistance. Remote Desktop and Quick Assist are not affected.",
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Remote Assistance", "Name": "fAllowToGetHelp", "Value": 0, "Default": { "Value": 1 } } ]
+    },
+    {
+      "Id": "Security.AutoPlay", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "System",
+      "Title": "Disable AutoPlay / AutoRun",
+      "Description": "Inserting USB drives or discs no longer triggers automatic actions (a classic malware infection path).",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\AutoplayHandlers", "Name": "DisableAutoplay", "Value": 1, "Default": { "Value": 0 } },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer", "Name": "NoDriveTypeAutoRun", "Value": 255, "Default": { "Delete": true } }
+      ]
+    },
+    {
+      "Id": "Security.ProcessAuditing", "Kind": "Tweak", "Risk": "Safe", "Recommended": false, "Group": "System",
+      "Title": "Audit process creation (with command line)",
+      "Description": "Logs every started process and its command line to the Security event log (event 4688). Useful for investigating suspicious activity.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Audit", "Name": "ProcessCreationIncludeCmdLine_Enabled", "Value": 1, "Default": { "Delete": true } },
+        { "Type": "Exec", "Label": "auditpol Process Creation",
+          "Apply": "auditpol.exe /set /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}' /success:enable /failure:enable | Out-Null",
+          "Revert": "auditpol.exe /set /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}' /success:disable /failure:disable | Out-Null",
+          "Test": "(auditpol.exe /get /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}' /r | ConvertFrom-Csv | Select-Object -First 1).'Inclusion Setting' -match 'Success'" }
+      ]
+    },
+    {
+      "Id": "Security.BitLockerAutoEncryption", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "System",
+      "Title": "Prevent automatic device encryption",
+      "Description": "Stops Windows from automatically turning on BitLocker device encryption (e.g. during a reinstall). Does NOT decrypt an already encrypted drive.",
+      "Warnings": ["A lost or stolen laptop without encryption exposes all files.", "Only affects future automatic encryption."],
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\BitLocker", "Name": "PreventDeviceEncryption", "Value": 1, "Default": { "Delete": true } } ]
+    },
+    {
+      "Id": "Security.SMB1", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Legacy components",
+      "Title": "Remove SMBv1",
+      "Description": "Makes sure the obsolete SMB 1.0 file-sharing protocol (WannaCry) is not installed.",
+      "Warnings": ["Very old NAS devices that only speak SMBv1 can no longer be reached."],
+      "RequiresReboot": true,
+      "Actions": [ { "Type": "Feature", "FeatureName": "SMB1Protocol", "State": "Disabled" } ]
+    },
+    {
+      "Id": "Security.PowerShell2", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Legacy components",
+      "Title": "Remove PowerShell 2.0",
+      "Description": "Removes the legacy PowerShell 2.0 engine, which attackers use to bypass modern logging and AMSI. Already gone on recent Windows 11 builds.",
+      "Actions": [ { "Type": "Feature", "FeatureName": "MicrosoftWindowsPowerShellV2Root", "State": "Disabled" } ]
+    }
+  ]
+}

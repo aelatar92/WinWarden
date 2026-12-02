@@ -1,0 +1,133 @@
+{
+  "Category": "Interface",
+  "Title": "Interface",
+  "Icon": "",
+  "Order": 60,
+  "Groups": ["Taskbar", "Start", "File Explorer", "Appearance", "Input"],
+  "Items": [
+    {
+      "Id": "UI.TaskbarAlignLeft", "Kind": "Tweak", "Risk": "Safe", "Group": "Taskbar", "MinBuild": 22000, "RestartExplorer": true,
+      "Title": "Align taskbar to the left",
+      "Description": "Moves the Start button and taskbar icons to the left, like Windows 10.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "TaskbarAl", "Value": 0, "Default": { "Value": 1 } } ]
+    },
+    {
+      "Id": "UI.TaskbarSearchIcon", "Kind": "Tweak", "Risk": "Safe", "Group": "Taskbar", "RestartExplorer": true, "Conflicts": ["UI.TaskbarSearchHide"],
+      "Title": "Taskbar search: icon only",
+      "Description": "Replaces the wide search box with a search icon.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search", "Name": "SearchboxTaskbarMode", "Value": 1 } ]
+    },
+    {
+      "Id": "UI.TaskbarSearchHide", "Kind": "Tweak", "Risk": "Safe", "Group": "Taskbar", "RestartExplorer": true, "Conflicts": ["UI.TaskbarSearchIcon"],
+      "Title": "Taskbar search: hidden",
+      "Description": "Removes search from the taskbar. Press the Start button and type to search.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search", "Name": "SearchboxTaskbarMode", "Value": 0 } ]
+    },
+    {
+      "Id": "UI.TaskViewHide", "Kind": "Tweak", "Risk": "Safe", "Group": "Taskbar", "RestartExplorer": true,
+      "Title": "Hide Task View button",
+      "Description": "Removes the Task View button. Win+Tab still works.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "ShowTaskViewButton", "Value": 0, "Default": { "Value": 1 } } ]
+    },
+    {
+      "Id": "UI.EndTask", "Kind": "Tweak", "Risk": "Safe", "Group": "Taskbar", "MinBuild": 22631,
+      "Title": "Add 'End task' to taskbar right-click",
+      "Description": "Lets you kill a frozen app directly from its taskbar button.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings", "Name": "TaskbarEndTask", "Value": 1, "Default": { "Delete": true } } ]
+    },
+    {
+      "Id": "UI.SecondsInClock", "Kind": "Tweak", "Risk": "Safe", "Group": "Taskbar", "RestartExplorer": true,
+      "Title": "Show seconds in the taskbar clock",
+      "Description": "Displays seconds in the system tray clock (uses slightly more power).",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "ShowSecondsInSystemClock", "Value": 1, "Default": { "Delete": true } } ]
+    },
+    {
+      "Id": "UI.StartHideRecommended", "Kind": "Tweak", "Risk": "Safe", "Group": "Start", "MinBuild": 22000,
+      "Title": "Hide the Recommended section in Start",
+      "Description": "Removes recommended files and apps from the Start menu.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer", "Name": "HideRecommendedSection", "Value": 1 } ]
+    },
+    {
+      "Id": "UI.ExplorerExtensions", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "File Explorer", "RestartExplorer": true,
+      "Title": "Show file extensions",
+      "Description": "Shows extensions like .exe and .pdf, which makes disguised malicious files (invoice.pdf.exe) easy to spot.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "HideFileExt", "Value": 0, "Default": { "Value": 1 } } ]
+    },
+    {
+      "Id": "UI.ExplorerHidden", "Kind": "Tweak", "Risk": "Safe", "Group": "File Explorer", "RestartExplorer": true,
+      "Title": "Show hidden files and folders",
+      "Description": "Shows hidden items (protected operating system files stay hidden).",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "Hidden", "Value": 1, "Default": { "Value": 2 } } ]
+    },
+    {
+      "Id": "UI.ExplorerThisPC", "Kind": "Tweak", "Risk": "Safe", "Group": "File Explorer",
+      "Title": "Open File Explorer to 'This PC'",
+      "Description": "File Explorer opens on drives instead of Home / Quick access (which lists recent files).",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "LaunchTo", "Value": 1, "Default": { "Delete": true } } ]
+    },
+    {
+      "Id": "UI.ExplorerHideHome", "Kind": "Tweak", "Risk": "Safe", "Group": "File Explorer", "MinBuild": 22000, "RestartExplorer": true,
+      "Title": "Hide Home from the navigation pane",
+      "Description": "Removes the Home entry from File Explorer's navigation pane.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Classes\\CLSID\\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}", "Name": "System.IsPinnedToNameSpaceTree", "Value": 0, "Default": { "Delete": true } } ]
+    },
+    {
+      "Id": "UI.ExplorerHideGallery", "Kind": "Tweak", "Risk": "Safe", "Group": "File Explorer", "MinBuild": 22621, "RestartExplorer": true,
+      "Title": "Hide Gallery from the navigation pane",
+      "Description": "Removes the Gallery entry from File Explorer's navigation pane.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Classes\\CLSID\\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}", "Name": "System.IsPinnedToNameSpaceTree", "Value": 0, "Default": { "Delete": true } } ]
+    },
+    {
+      "Id": "UI.ExplorerCompact", "Kind": "Tweak", "Risk": "Safe", "Group": "File Explorer", "MinBuild": 22000, "RestartExplorer": true,
+      "Title": "Compact view in File Explorer",
+      "Description": "Reduces the spacing between items in File Explorer.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "UseCompactMode", "Value": 1, "Default": { "Value": 0 } } ]
+    },
+    {
+      "Id": "UI.ClassicContextMenu", "Kind": "Tweak", "Risk": "Safe", "Group": "File Explorer", "MinBuild": 22000, "RestartExplorer": true,
+      "Title": "Classic right-click menu",
+      "Description": "Restores the full Windows 10 context menu without 'Show more options'. Applies to the current user only.",
+      "Actions": [ { "Type": "Exec", "Label": "HKCU CLSID {86ca1aa0...} InprocServer32",
+        "Apply": "New-Item -Path 'HKCU:\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32' -Value '' -Force | Out-Null",
+        "Revert": "Remove-Item -Path 'HKCU:\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}' -Recurse -Force -ErrorAction SilentlyContinue",
+        "Test": "Test-Path 'HKCU:\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\\InprocServer32'" } ]
+    },
+    {
+      "Id": "UI.DarkMode", "Kind": "Tweak", "Risk": "Safe", "Group": "Appearance",
+      "Title": "Dark mode",
+      "Description": "Uses dark mode for Windows and apps.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "Name": "AppsUseLightTheme", "Value": 0, "Default": { "Value": 1 } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "Name": "SystemUsesLightTheme", "Value": 0, "Default": { "Value": 1 } }
+      ]
+    },
+    {
+      "Id": "UI.Transparency", "Kind": "Tweak", "Risk": "Safe", "Group": "Appearance",
+      "Title": "Disable transparency effects",
+      "Description": "Turns off blur/transparency on the taskbar, Start and windows.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "Name": "EnableTransparency", "Value": 0, "Default": { "Value": 1 } } ]
+    },
+    {
+      "Id": "UI.AltTabNoEdgeTabs", "Kind": "Tweak", "Risk": "Safe", "Group": "Appearance", "MinBuild": 22000,
+      "Title": "Alt+Tab shows windows only (no Edge tabs)",
+      "Description": "Microsoft Edge tabs no longer appear as separate entries in Alt+Tab.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "MultiTaskingAltTabFilter", "Value": 3, "Default": { "Delete": true } } ]
+    },
+    {
+      "Id": "UI.MouseAcceleration", "Kind": "Tweak", "Risk": "Safe", "Group": "Input",
+      "Title": "Disable mouse acceleration",
+      "Description": "Turns off 'Enhance pointer precision' for consistent 1:1 mouse movement (preferred for gaming). Takes effect after sign-out.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKCU:\\Control Panel\\Mouse", "Name": "MouseSpeed", "Kind": "String", "Value": "0", "Default": { "Value": "1" } },
+        { "Type": "Registry", "Path": "HKCU:\\Control Panel\\Mouse", "Name": "MouseThreshold1", "Kind": "String", "Value": "0", "Default": { "Value": "6" } },
+        { "Type": "Registry", "Path": "HKCU:\\Control Panel\\Mouse", "Name": "MouseThreshold2", "Kind": "String", "Value": "0", "Default": { "Value": "10" } }
+      ]
+    },
+    {
+      "Id": "UI.StickyKeysShortcut", "Kind": "Tweak", "Risk": "Safe", "Group": "Input",
+      "Title": "Disable the Sticky Keys shortcut",
+      "Description": "Pressing Shift five times no longer opens the Sticky Keys prompt.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Control Panel\\Accessibility\\StickyKeys", "Name": "Flags", "Kind": "String", "Value": "506", "Default": { "Value": "510" } } ]
+    }
+  ]
+}

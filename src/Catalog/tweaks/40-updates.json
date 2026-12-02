@@ -1,0 +1,63 @@
+{
+  "Category": "Updates",
+  "Title": "Windows Update",
+  "Icon": "",
+  "Order": 40,
+  "Groups": ["Behaviour", "Delivery"],
+  "Items": [
+    {
+      "Id": "Updates.SecurityOnly", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "Behaviour",
+      "Title": "Security-focused updates (defer features)",
+      "Description": "Defers feature updates (new Windows versions) by 365 days and quality updates by 4 days. Security fixes keep arriving.",
+      "Warnings": ["New Windows features arrive up to a year later.", "Deferral policies are ignored on Windows Home."],
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "Name": "DeferFeatureUpdates", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "Name": "DeferFeatureUpdatesPeriodInDays", "Value": 365 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "Name": "DeferQualityUpdates", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "Name": "DeferQualityUpdatesPeriodInDays", "Value": 4 }
+      ]
+    },
+    {
+      "Id": "Updates.NoAutoReboot", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Behaviour",
+      "Title": "No automatic restart while signed in",
+      "Description": "Windows Update will not restart the PC on its own while a user is signed in.",
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "Name": "NoAutoRebootWithLoggedOnUsers", "Value": 1 } ]
+    },
+    {
+      "Id": "Updates.ActiveHours", "Kind": "Tweak", "Risk": "Safe", "Recommended": false, "Group": "Behaviour",
+      "Title": "Active hours 08:00 - 23:00",
+      "Description": "Windows Update does not restart the PC between 08:00 and 23:00.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "Name": "SetActiveHours", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "Name": "ActiveHoursStart", "Value": 8 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "Name": "ActiveHoursEnd", "Value": 23 }
+      ]
+    },
+    {
+      "Id": "Updates.NoAsap", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Behaviour",
+      "Title": "Don't get the latest updates as soon as available",
+      "Description": "Turns off early delivery of non-security preview features.",
+      "MinBuild": 22621,
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings", "Name": "IsContinuousInnovationOptedIn", "Value": 0 } ]
+    },
+    {
+      "Id": "Updates.ExcludeDrivers", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "Behaviour",
+      "Title": "Exclude drivers from Windows Update",
+      "Description": "Windows Update stops installing driver updates; you manage drivers yourself.",
+      "Warnings": ["New hardware may not get a working driver automatically.", "Driver security fixes must be installed manually."],
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "Name": "ExcludeWUDriversInQualityUpdate", "Value": 1 } ]
+    },
+    {
+      "Id": "Updates.NoDeviceMetadata", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Behaviour",
+      "Title": "Don't download manufacturer apps and icons",
+      "Description": "Stops automatic download of device manufacturer apps and custom icons when hardware is connected.",
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Device Metadata", "Name": "PreventDeviceMetadataFromNetwork", "Value": 1 } ]
+    },
+    {
+      "Id": "Updates.DeliveryOptimization", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Delivery",
+      "Title": "Disable peer-to-peer update sharing",
+      "Description": "Updates are downloaded only from Microsoft; your PC no longer uploads update data to other PCs.",
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization", "Name": "DODownloadMode", "Value": 0 } ]
+    }
+  ]
+}

@@ -1,0 +1,188 @@
+{
+  "Category": "Privacy",
+  "Title": "Privacy & Telemetry",
+  "Icon": "",
+  "Order": 10,
+  "Groups": ["Telemetry", "Personalization", "Activity", "Location & Devices", "Microsoft apps"],
+  "Items": [
+    {
+      "Id": "Privacy.DiagnosticDataMinimum", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Telemetry",
+      "Title": "Diagnostic data: minimum",
+      "Description": "Sets diagnostic data to the lowest level the edition allows (Security on Enterprise/Education, Required on Home/Pro) and hides feedback notifications.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", "Name": "AllowTelemetry", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\DataCollection", "Name": "AllowTelemetry", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", "Name": "DoNotShowFeedbackNotifications", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", "Name": "LimitDiagnosticLogCollection", "Value": 1 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", "Name": "DisableOneSettingsDownloads", "Value": 1 }
+      ]
+    },
+    {
+      "Id": "Privacy.DisableDiagTrack", "Kind": "Tweak", "Risk": "Moderate", "Recommended": true, "Group": "Telemetry",
+      "Title": "Disable telemetry services",
+      "Description": "Disables 'Connected User Experiences and Telemetry' (DiagTrack) and the WAP push routing service used by telemetry.",
+      "Warnings": ["Feedback Hub stops working and some Xbox features (achievements sync) may be affected."],
+      "Actions": [
+        { "Type": "Service", "Name": "DiagTrack", "StartupType": "Disabled", "Stop": true, "Default": "Automatic" },
+        { "Type": "Service", "Name": "dmwappushservice", "StartupType": "Disabled", "Stop": true, "Default": "Manual" }
+      ]
+    },
+    {
+      "Id": "Privacy.BlockDiagTrackFirewall", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "Telemetry",
+      "Title": "Block telemetry traffic in the firewall",
+      "Description": "Sets the built-in 'DiagTrack' firewall rule group to Block, so the telemetry client cannot send data even if the service is re-enabled.",
+      "Warnings": ["Same side effects as disabling the telemetry service."],
+      "Actions": [ { "Type": "FirewallGroup", "Group": "DiagTrack", "Action": "Block", "Enabled": true } ]
+    },
+    {
+      "Id": "Privacy.TelemetryTasks", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Telemetry",
+      "Title": "Disable telemetry scheduled tasks",
+      "Description": "Disables compatibility appraiser, customer experience program and feedback tasks that collect and upload usage data. Tasks missing on this build are skipped.",
+      "Actions": [
+        { "Type": "Task", "TaskPath": "\\Microsoft\\Windows\\Application Experience\\", "TaskName": "Microsoft Compatibility Appraiser", "State": "Disabled" },
+        { "Type": "Task", "TaskPath": "\\Microsoft\\Windows\\Application Experience\\", "TaskName": "Microsoft Compatibility Appraiser Exp", "State": "Disabled" },
+        { "Type": "Task", "TaskPath": "\\Microsoft\\Windows\\Application Experience\\", "TaskName": "ProgramDataUpdater", "State": "Disabled" },
+        { "Type": "Task", "TaskPath": "\\Microsoft\\Windows\\Customer Experience Improvement Program\\", "TaskName": "Consolidator", "State": "Disabled" },
+        { "Type": "Task", "TaskPath": "\\Microsoft\\Windows\\Customer Experience Improvement Program\\", "TaskName": "UsbCeip", "State": "Disabled" },
+        { "Type": "Task", "TaskPath": "\\Microsoft\\Windows\\Autochk\\", "TaskName": "Proxy", "State": "Disabled" },
+        { "Type": "Task", "TaskPath": "\\Microsoft\\Windows\\DiskDiagnostic\\", "TaskName": "Microsoft-Windows-DiskDiagnosticDataCollector", "State": "Disabled" },
+        { "Type": "Task", "TaskPath": "\\Microsoft\\Windows\\Feedback\\Siuf\\", "TaskName": "DmClient", "State": "Disabled" },
+        { "Type": "Task", "TaskPath": "\\Microsoft\\Windows\\Feedback\\Siuf\\", "TaskName": "DmClientOnScenarioDownload", "State": "Disabled" }
+      ]
+    },
+    {
+      "Id": "Privacy.ErrorReporting", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Telemetry",
+      "Title": "Disable Windows Error Reporting",
+      "Description": "Crash and hang reports are no longer sent to Microsoft. Local Reliability Monitor history keeps working.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting", "Name": "Disabled", "Value": 1 },
+        { "Type": "Service", "Name": "WerSvc", "StartupType": "Disabled", "Stop": true, "Default": "Manual" }
+      ]
+    },
+    {
+      "Id": "Privacy.FeedbackNever", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Telemetry",
+      "Title": "Feedback frequency: never",
+      "Description": "Windows stops asking for feedback.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Siuf\\Rules", "Name": "NumberOfSIUFInPeriod", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Siuf\\Rules", "Name": "PeriodInNanoSeconds", "Delete": true }
+      ]
+    },
+    {
+      "Id": "Privacy.AdvertisingId", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Personalization",
+      "Title": "Disable advertising ID",
+      "Description": "Apps can no longer use your advertising ID to show personalized ads.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo", "Name": "Enabled", "Value": 0, "Default": { "Value": 1 } },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\AdvertisingInfo", "Name": "DisabledByGroupPolicy", "Value": 1 }
+      ]
+    },
+    {
+      "Id": "Privacy.TailoredExperiences", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Personalization",
+      "Title": "Disable tailored experiences",
+      "Description": "Microsoft stops using your diagnostic data for personalized tips, ads and recommendations.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Privacy", "Name": "TailoredExperiencesWithDiagnosticDataEnabled", "Value": 0, "Default": { "Value": 1 } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\CloudContent", "Name": "DisableTailoredExperiencesWithDiagnosticData", "Value": 1 }
+      ]
+    },
+    {
+      "Id": "Privacy.InkingTyping", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Personalization",
+      "Title": "Disable inking & typing personalization",
+      "Description": "Stops collecting what you type and write to build a personal dictionary, and stops sending typing data to Microsoft.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\InputPersonalization", "Name": "RestrictImplicitInkCollection", "Value": 1 },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\InputPersonalization", "Name": "RestrictImplicitTextCollection", "Value": 1 },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\InputPersonalization\\TrainedDataStore", "Name": "HarvestContacts", "Value": 0 },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Personalization\\Settings", "Name": "AcceptedPrivacyPolicy", "Value": 0 },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Input\\TIPC", "Name": "Enabled", "Value": 0 }
+      ]
+    },
+    {
+      "Id": "Privacy.OnlineSpeech", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Personalization",
+      "Title": "Disable online speech recognition",
+      "Description": "Voice input is no longer sent to Microsoft's cloud speech service. Voice access and offline dictation still work.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy", "Name": "HasAccepted", "Value": 0 } ]
+    },
+    {
+      "Id": "Privacy.LanguageListAccess", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Personalization",
+      "Title": "Hide language list from websites",
+      "Description": "Websites can no longer read your installed language list to tailor content (a fingerprinting vector).",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Control Panel\\International\\User Profile", "Name": "HttpAcceptLanguageOptOut", "Value": 1, "Default": { "Delete": true } } ]
+    },
+    {
+      "Id": "Privacy.SignInInfo", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Personalization",
+      "Title": "Don't use sign-in info after updates",
+      "Description": "Windows no longer uses your sign-in info to automatically finish setting up and reopen apps after an update or restart.",
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "Name": "DisableAutomaticRestartSignOn", "Value": 1, "Default": { "Delete": true } } ]
+    },
+    {
+      "Id": "Privacy.ActivityHistory", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Activity",
+      "Title": "Disable activity history",
+      "Description": "Windows stops recording and uploading the apps, files and sites you use.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System", "Name": "EnableActivityFeed", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System", "Name": "PublishUserActivities", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System", "Name": "UploadUserActivities", "Value": 0 }
+      ]
+    },
+    {
+      "Id": "Privacy.AppLaunchTracking", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Activity",
+      "Title": "Disable app launch tracking",
+      "Description": "Windows stops tracking which apps you start to rank Start and search results.",
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "Start_TrackProgs", "Value": 0, "Default": { "Value": 1 } } ]
+    },
+    {
+      "Id": "Privacy.RecentFiles", "Kind": "Tweak", "Risk": "Safe", "Recommended": false, "Group": "Activity",
+      "Title": "Hide recent files and frequent folders",
+      "Description": "File Explorer Home / Quick access and Start no longer show recently opened files and frequently used folders.",
+      "RestartExplorer": true,
+      "Actions": [
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer", "Name": "ShowRecent", "Value": 0, "Default": { "Value": 1 } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer", "Name": "ShowFrequent", "Value": 0, "Default": { "Value": 1 } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "Start_TrackDocs", "Value": 0, "Default": { "Value": 1 } }
+      ]
+    },
+    {
+      "Id": "Privacy.CloudClipboard", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Activity",
+      "Title": "Disable cloud clipboard sync",
+      "Description": "Clipboard content is no longer synced to other devices through your Microsoft account. Local clipboard history (Win+V) still works.",
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System", "Name": "AllowCrossDeviceClipboard", "Value": 0 } ]
+    },
+    {
+      "Id": "Privacy.LocationServices", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "Location & Devices",
+      "Title": "Disable location services",
+      "Description": "Turns off location for Windows and all apps.",
+      "Warnings": ["Automatic time zone, Maps, Weather location and Find My Device stop working."],
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\LocationAndSensors", "Name": "DisableLocation", "Value": 1 } ]
+    },
+    {
+      "Id": "Privacy.FindMyDevice", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Location & Devices",
+      "Title": "Disable Find My Device",
+      "Description": "The device location is no longer reported to your Microsoft account.",
+      "Warnings": ["You will not be able to locate this device online if it is lost or stolen."],
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\FindMyDevice", "Name": "AllowFindMyDevice", "Value": 0 } ]
+    },
+    {
+      "Id": "Privacy.EdgeTelemetry", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Microsoft apps",
+      "Title": "Edge: disable telemetry & personalization",
+      "Description": "Microsoft Edge stops sending diagnostic data and browsing activity used to personalize ads, news and other Microsoft services.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "Name": "DiagnosticData", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "Name": "PersonalizationReportingEnabled", "Value": 0 },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "Name": "UserFeedbackAllowed", "Value": 0 }
+      ]
+    },
+    {
+      "Id": "Privacy.OfficeTelemetry", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Microsoft apps",
+      "Title": "Office: disable telemetry",
+      "Description": "Microsoft 365 / Office 2016+ apps stop sending optional diagnostic data and telemetry logs. Has no effect when Office is not installed.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Common\\ClientTelemetry", "Name": "DisableTelemetry", "Value": 1 },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Common\\ClientTelemetry", "Name": "SendTelemetry", "Value": 3 },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\OSM", "Name": "EnableLogging", "Value": 0 },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\OSM", "Name": "EnableUpload", "Value": 0 }
+      ]
+    }
+  ]
+}

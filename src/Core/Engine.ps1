@@ -1,0 +1,458 @@
+<#
+    Core/Engine.ps1 : audit, planning (dry-run), apply, undo, revert, repairs and tools.
+
+    The GUI, the TUI and the CLI all call these same functions, so every front end behaves identically.
+    Cancellation: set $global:WinWardenSync.Cancel = $true (checked between items).
+#>
+
+function Test-WinWardenCancel { return ($global:WinWardenSync -and $global:WinWardenSync.Cancel) }
+
+function Send-WinWardenProgress {
+    param([int]$Current, [int]$Total, [string]$Text)
+    Send-WinWardenEvent -Event @{ Type = 'Progress'; Current = $Current; Total = $Total; Text = $Text }
+    if ($script:WinWardenConsole -and $Total -gt 0) {
+        Write-Progress -Activity 'WinWarden' -Status $Text -PercentComplete ([math]::Min(100, [int](100 * $Current / $Total)))
+    }
+}
+
+function Get-WinWardenActionRoots {
+    <# Expands one action into (action, userRoot) pairs according to the targets. #>
+    param($Action, $Targets)
+    if (Test-WinWardenActionIsUserScoped -Action $Action) { return @($Targets | ForEach-Object { $_.Root }) }
+    return @($null)
+}
+
+#region Audit -----------------------------------------------------------------------------------
+function Get-WinWardenItemStatus {
+    <# Applied | NotApplied | Partial | Unknown | Unsupported | N/A (repairs and tools). #>
+    param([Parameter(Mandatory)]$Item, $Targets)
+    if (-not $Item.Supported) { return 'Unsupported' }
+    if ($Item.Kind -ne 'Tweak') { return 'N/A' }
+    if (-not $Targets) { $Targets = Get-WinWardenUserTargets -Target Current }
+    $results = foreach ($a in @($Item.Actions)) {
+        foreach ($root in Get-WinWardenActionRoots -Action $a -Targets $Targets) {
+            try { Invoke-WinWardenActionVerb -Verb Test -Action $a -UserRoot $root } catch { $null }
+        }
+    }
+    $known = @($results | Where-Object { $null -ne $_ })
+    if ($known.Count -eq 0) { return 'Unknown' }
+    $yes = @($known | Where-Object { $_ -eq $true }).Count
+    if ($yes -eq $known.Count) { return 'Applied' }
+    if ($yes -eq 0) { return 'NotApplied' }
+    return 'Partial'
+}
+
+function Invoke-WinWardenAudit {
+    <# Status of every (or the given) catalog item. #>
+    param([string[]]$Id, [string]$Target = 'Current')
+    $targets = Get-WinWardenUserTargets -Target $Target
+    $items = if ($Id) { Get-WinWardenItem -Id $Id } else { (Import-WinWardenCatalog).Items }
+    $i = 0; $n = @($items).Count
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($it in $items) {
+        $i++
+        if ($it.Kind -eq 'Tweak') { Send-WinWardenProgress -Current $i -Total $n -Text "Checking $($it.Title)" }
+        $out.Add([pscustomobject]@{
+            Id = $it.Id; Title = $it.Title; Category = $it.Category; Group = $it.Group; Kind = $it.Kind
+            Risk = $it.Risk; Recommended = [bool]$it.Recommended
+            Status = Get-WinWardenItemStatus -Item $it -Targets $targets
+            Reason = $it.UnsupportedReason
+        })
+    }
+    if ($script:WinWardenConsole) { Write-Progress -Activity 'WinWarden' -Completed }
+    $result = $out.ToArray()
+    if (-not $Id -and (!$Target -or $Target -eq 'Current')) { try { Add-WinWardenScorePoint -Audit $result } catch { } }
+    return $result
+}
+
+function Get-WinWardenPrivacyScore {
+    <# Share (0-100) of recommended privacy-related tweaks that are applied. Takes Invoke-WinWardenAudit output. #>
+    param([Parameter(Mandatory)]$Audit)
+    $scope = @('Privacy', 'Ads', 'AI', 'Security', 'Network', 'Browsers')
+    $relevant = @($Audit | Where-Object { $_.Kind -eq 'Tweak' -and $_.Recommended -and $_.Category -in $scope -and $_.Status -in 'Applied', 'NotApplied', 'Partial' })
+    if ($relevant.Count -eq 0) { return 0 }
+    $points = 0.0
+    foreach ($r in $relevant) { if ($r.Status -eq 'Applied') { $points += 1 } elseif ($r.Status -eq 'Partial') { $points += 0.5 } }
+    return [int][math]::Round(100 * $points / $relevant.Count)
+}
+#endregion
+
+#region Plan (dry-run) --------------------------------------------------------------------------
+function New-WinWardenPlan {
+    <#
+        Builds the list of concrete changes WITHOUT touching the system.
+        Returns { Mode; Items; Steps[]; Warnings[]; Skipped[]; Errors[]; NeedsReboot; Risky[]; NonReversible[] }.
+    #>
+    param([Parameter(Mandatory)][string[]]$Id, [ValidateSet('Apply', 'Revert')][string]$Mode = 'Apply', [string]$Target = 'Current')
+    $items = Get-WinWardenItem -Id $Id
+    $targets = Get-WinWardenUserTargets -Target $Target
+    $steps = New-Object System.Collections.Generic.List[object]
+    $warnings = New-Object System.Collections.Generic.List[object]
+    $skipped = New-Object System.Collections.Generic.List[object]
+    $errors = New-Object System.Collections.Generic.List[string]
+    $planned = New-Object System.Collections.Generic.List[object]
+
+    foreach ($it in $items) {
+        if ($it.Kind -ne 'Tweak') { $skipped.Add([pscustomobject]@{ Id = $it.Id; Reason = "$($it.Kind) items run on demand, not in a plan" }); continue }
+        if (-not $it.Supported) { $skipped.Add([pscustomobject]@{ Id = $it.Id; Reason = $it.UnsupportedReason }); continue }
+        foreach ($c in @($it.Conflicts)) {
+            if ($c -and $c -in $Id) { $errors.Add("'$($it.Id)' conflicts with '$c' - select only one of them.") }
+        }
+        $planned.Add($it)
+        foreach ($w in @($it.Warnings)) { if ($w) { $warnings.Add([pscustomobject]@{ Id = $it.Id; Title = $it.Title; Risk = $it.Risk; Text = $w }) } }
+        foreach ($a in @($it.Actions)) {
+            foreach ($root in Get-WinWardenActionRoots -Action $a -Targets $targets) {
+                $desc = Invoke-WinWardenActionVerb -Verb Describe -Action $a
+                $cur = try { Invoke-WinWardenActionVerb -Verb Format -Action $a -State (Invoke-WinWardenActionVerb -Verb State -Action $a -UserRoot $root) } catch { "error: $($_.Exception.Message)" }
+                $new = $desc.New
+                if ($Mode -eq 'Revert') { $new = '(previous state)' }
+                $who = if ($root) { " [$($targets | Where-Object { $_.Root -eq $root } | Select-Object -ExpandProperty Name -First 1)]" } else { '' }
+                $steps.Add([pscustomobject]@{ Id = $it.Id; Title = $it.Title; Risk = $it.Risk; Type = $a.Type; Target = "$($desc.Target)$who"; Current = [string]$cur; New = [string]$new })
+            }
+        }
+    }
+    # Repeated keys can appear when two items touch the same value; deduplicate the warning list only.
+    $uniqWarnings = @($warnings | Sort-Object Id, Text -Unique)
+    return [pscustomobject]@{
+        Mode          = $Mode
+        Target        = $Target
+        Items         = $planned.ToArray()
+        Steps         = $steps.ToArray()
+        Warnings      = $uniqWarnings
+        Skipped       = $skipped.ToArray()
+        Errors        = $errors.ToArray()
+        NeedsReboot   = @($planned.ToArray() | Where-Object { $_.RequiresReboot }).Count -gt 0
+        Risky         = @($planned.ToArray() | Where-Object { $_.Risk -ne 'Safe' })
+        NonReversible = @($planned.ToArray() | Where-Object { -not $_.Reversible })
+    }
+}
+#endregion
+
+#region Apply -----------------------------------------------------------------------------------
+function Invoke-WinWardenApply {
+    <#
+        Applies tweaks with full safety:
+          restore point -> per-action snapshot -> apply -> journal -> verify -> report.
+        -RollbackOnError undoes everything done in this session as soon as one step fails.
+    #>
+    param(
+        [Parameter(Mandatory)][string[]]$Id,
+        [string]$Target = 'Current',
+        [string]$ProfileName,
+        [switch]$NoRestorePoint,
+        [switch]$RollbackOnError
+    )
+    $plan = New-WinWardenPlan -Id $Id -Target $Target
+    if ($plan.Errors.Count) { throw ($plan.Errors -join "`n") }
+    foreach ($s in $plan.Skipped) { Write-WinWardenLog -Component 'Engine' -Level WARN -Message "Skipped $($s.Id): $($s.Reason)" }
+    $items = $plan.Items
+    if (-not $items.Count) { Write-WinWardenLog -Component 'Engine' -Level WARN -Message 'Nothing to apply.'; return $null }
+
+    $session = New-WinWardenSession -Mode Apply -Items @($items.Id) -ProfileName $ProfileName -Target $Target
+    $sid = $session.Id
+    Write-WinWardenLog -Component 'Engine' -SessionId $sid -Message "Session $sid started: $($items.Count) item(s), target '$Target'."
+
+    if (-not $NoRestorePoint) {
+        Send-WinWardenProgress -Current 0 -Total $items.Count -Text 'Creating restore point...'
+        $rp = New-WinWardenRestorePoint -Description "WinWarden session $sid"
+        Update-WinWardenSession -Session $session -Set @{ RestorePoint = $rp }
+    }
+
+    $targets = Get-WinWardenUserTargets -Target $Target
+    $results = New-Object System.Collections.Generic.List[object]
+    $failed = $false; $cancelled = $false; $n = 0
+
+    foreach ($it in $items) {
+        if (Test-WinWardenCancel) { $cancelled = $true; Write-WinWardenLog -Component 'Engine' -Level WARN -SessionId $sid -Message 'Cancelled by user.'; break }
+        $n++
+        Send-WinWardenProgress -Current $n -Total $items.Count -Text $it.Title
+        $itemOk = $true; $errMsg = $null
+        $ai = 0
+        foreach ($a in @($it.Actions)) {
+            foreach ($root in Get-WinWardenActionRoots -Action $a -Targets $targets) {
+                try {
+                    # 1) capture BEFORE changing anything, and persist it immediately
+                    $state = Invoke-WinWardenActionVerb -Verb State -Action $a -UserRoot $root
+                    Add-WinWardenSnapshotEntry -Session $session -Entry ([pscustomobject]@{ ItemId = $it.Id; ActionIndex = $ai; UserRoot = $root; Type = $a.Type; Action = $a; State = $state })
+                    # 2) apply
+                    Invoke-WinWardenActionVerb -Verb Apply -Action $a -UserRoot $root
+                    Add-WinWardenJournal -Session $session -Entry @{ ItemId = $it.Id; ActionIndex = $ai; UserRoot = $root; Type = $a.Type; Result = 'OK' }
+                } catch {
+                    $itemOk = $false; $errMsg = $_.Exception.Message
+                    Add-WinWardenJournal -Session $session -Entry @{ ItemId = $it.Id; ActionIndex = $ai; UserRoot = $root; Type = $a.Type; Result = 'Error'; Error = $errMsg }
+                    Write-WinWardenLog -Component 'Engine' -Level ERROR -SessionId $sid -Message "$($it.Title) [$($a.Type)]: $errMsg"
+                }
+            }
+            $ai++
+        }
+        $status = if ($itemOk) { Get-WinWardenItemStatus -Item $it -Targets $targets } else { 'Error' }
+        if ($itemOk) { Write-WinWardenLog -Component 'Engine' -Level OK -SessionId $sid -Message "$($it.Title) -> $status" }
+        $results.Add([pscustomobject]@{ Id = $it.Id; Title = $it.Title; Risk = $it.Risk; Result = $(if ($itemOk) { 'OK' } else { 'Error' }); Status = $status; Error = $errMsg })
+        Send-WinWardenEvent -Event @{ Type = 'ItemDone'; Id = $it.Id; Status = $status }
+        if (-not $itemOk) { $failed = $true; if ($RollbackOnError) { break } }
+    }
+
+    $final = 'Completed'
+    if ($failed -and $RollbackOnError) {
+        Write-WinWardenLog -Component 'Engine' -Level WARN -SessionId $sid -Message 'A step failed: rolling back this session.'
+        Restore-WinWardenSnapshotEntries -Entries $script:WinWardenSnapshot.ToArray() | Out-Null
+        Update-WinWardenSession -Session $session -Set @{ UndoneItems = @($items.Id) }
+        $final = 'RolledBack'
+    } elseif ($cancelled) { $final = 'Cancelled' }
+    elseif ($failed) { $final = 'CompletedWithErrors' }
+
+    Sync-WinWardenPolicyFiles -Entries $script:WinWardenSnapshot.ToArray()
+    if (($items | Where-Object { $_.RestartExplorer }) -and -not ($targets | Where-Object { $_.Root })) {
+        Write-WinWardenLog -Component 'Engine' -Message 'Restarting Explorer to show the changes.'
+        Restart-WinWardenExplorer
+    }
+    Dismount-WinWardenHives
+
+    $summary = [ordered]@{
+        Applied     = @($results | Where-Object { $_.Result -eq 'OK' }).Count
+        Failed      = @($results | Where-Object { $_.Result -eq 'Error' }).Count
+        NotRun      = $items.Count - $results.Count
+        NeedsReboot = $plan.NeedsReboot
+        Results     = $results.ToArray()
+    }
+    Update-WinWardenSession -Session $session -Set @{ Status = $final; Finished = (Get-Date).ToString('o'); Summary = $summary }
+    $report = New-WinWardenSessionReport -SessionId $sid
+    Write-WinWardenLog -Component 'Engine' -Level $(if ($failed) { 'WARN' } else { 'OK' }) -SessionId $sid -Message "Session $sid $final. Applied $($summary.Applied), failed $($summary.Failed). Report: $report"
+    if ($script:WinWardenConsole) { Write-Progress -Activity 'WinWarden' -Completed }
+    return [pscustomobject]@{ SessionId = $sid; Status = $final; Summary = [pscustomobject]$summary; Report = $report }
+}
+#endregion
+
+#region Undo / Revert ---------------------------------------------------------------------------
+function Restore-WinWardenSnapshotEntries {
+    <# Restores captured states in reverse order. Returns per-entry results. #>
+    param([Parameter(Mandatory)][object[]]$Entries, $Session)
+    $out = New-Object System.Collections.Generic.List[object]
+    $list = @($Entries); [array]::Reverse($list)
+    foreach ($e in $list) {
+        try {
+            Invoke-WinWardenActionVerb -Verb Restore -Action $e.Action -State $e.State -UserRoot $e.UserRoot
+            $out.Add([pscustomobject]@{ ItemId = $e.ItemId; Type = $e.Type; Result = 'OK' })
+            if ($Session) { Add-WinWardenJournal -Session $Session -Entry @{ ItemId = $e.ItemId; Type = $e.Type; UserRoot = $e.UserRoot; Result = 'Restored' } }
+        } catch {
+            $out.Add([pscustomobject]@{ ItemId = $e.ItemId; Type = $e.Type; Result = 'Error'; Error = $_.Exception.Message })
+            Write-WinWardenLog -Component 'Undo' -Level ERROR -Message "Restore of $($e.ItemId) [$($e.Type)] failed: $($_.Exception.Message)"
+            if ($Session) { Add-WinWardenJournal -Session $Session -Entry @{ ItemId = $e.ItemId; Type = $e.Type; Result = 'Error'; Error = $_.Exception.Message } }
+        }
+    }
+    return $out.ToArray()
+}
+
+function Undo-WinWardenSession {
+    <# Reverts a whole Apply session (or only -ItemId) from its snapshot. #>
+    param([Parameter(Mandatory)][string]$SessionId, [string[]]$ItemId)
+    $src = Get-WinWardenSession -Id $SessionId
+    if ($src.Meta.Mode -ne 'Apply') { throw "Session $SessionId is a '$($src.Meta.Mode)' session; only Apply sessions can be undone." }
+    $entries = @($src.Snapshot | Where-Object { $_.ItemId -notin @($src.Meta.UndoneItems) })
+    if ($ItemId) { $entries = @($entries | Where-Object { $_.ItemId -in $ItemId }) }
+    if (-not $entries.Count) { Write-WinWardenLog -Component 'Undo' -Level WARN -Message 'Nothing left to undo in this session.'; return $null }
+    $ids = @($entries.ItemId | Select-Object -Unique)
+    $session = New-WinWardenSession -Mode Undo -Items $ids -Parent $SessionId -Target $src.Meta.Target
+    Write-WinWardenLog -Component 'Undo' -SessionId $session.Id -Message "Undoing $($ids.Count) item(s) from session $SessionId."
+    # Mount other user hives again if the original session targeted them.
+    if ($src.Meta.Target -and $src.Meta.Target -ne 'Current') { Get-WinWardenUserTargets -Target $src.Meta.Target | Out-Null }
+    $res = Restore-WinWardenSnapshotEntries -Entries $entries -Session $session
+    Sync-WinWardenPolicyFiles -Entries $entries
+    Dismount-WinWardenHives
+    Set-WinWardenSessionItemsUndone -Id $SessionId -ItemIds $ids
+    $failed = @($res | Where-Object { $_.Result -eq 'Error' }).Count
+    $status = if ($failed) { 'CompletedWithErrors' } else { 'Completed' }
+    Update-WinWardenSession -Session $session -Set @{ Status = $status; Finished = (Get-Date).ToString('o'); Summary = @{ Restored = $res.Count - $failed; Failed = $failed } }
+    Write-WinWardenLog -Component 'Undo' -Level $(if ($failed) { 'WARN' } else { 'OK' }) -SessionId $session.Id -Message "Undo $status. Restored $($res.Count - $failed), failed $failed."
+    return [pscustomobject]@{ SessionId = $session.Id; Status = $status; Restored = $res.Count - $failed; Failed = $failed }
+}
+
+function Invoke-WinWardenRevert {
+    <#
+        Reverts individual tweaks: from the newest snapshot that contains them, otherwise from
+        the catalog defaults (policy values removed, Exec 'Revert' code). Items with no safe
+        default are reported, never guessed.
+    #>
+    param([Parameter(Mandatory)][string[]]$Id, [string]$Target = 'Current')
+    $bySession = @{}; $fallback = @()
+    foreach ($i in $Id) {
+        $hit = Find-WinWardenSnapshotForItem -ItemId $i
+        if ($hit) { if (-not $bySession[$hit.SessionId]) { $bySession[$hit.SessionId] = @() }; $bySession[$hit.SessionId] += $i }
+        else { $fallback += $i }
+    }
+    $results = @()
+    foreach ($sid in $bySession.Keys) { $results += Undo-WinWardenSession -SessionId $sid -ItemId $bySession[$sid] }
+    if ($fallback) {
+        $session = New-WinWardenSession -Mode Revert -Items $fallback -Target $Target
+        $synced = @()
+        $targets = Get-WinWardenUserTargets -Target $Target
+        foreach ($it in Get-WinWardenItem -Id $fallback) {
+            foreach ($a in @($it.Actions)) {
+                foreach ($root in Get-WinWardenActionRoots -Action $a -Targets $targets) {
+                    $def = Get-WinWardenActionDefaultState -Action $a -UserRoot $root
+                    if (-not $def) {
+                        Write-WinWardenLog -Component 'Revert' -Level WARN -SessionId $session.Id -Message "$($it.Title) [$($a.Type)]: no snapshot and no safe default - left unchanged."
+                        continue
+                    }
+                    $synced += [pscustomobject]@{ Action = $a; UserRoot = $root }
+                    try {
+                        Invoke-WinWardenActionVerb -Verb Restore -Action $a -State $def -UserRoot $root
+                        Add-WinWardenJournal -Session $session -Entry @{ ItemId = $it.Id; Type = $a.Type; Result = 'Default restored' }
+                    } catch {
+                        Write-WinWardenLog -Component 'Revert' -Level ERROR -SessionId $session.Id -Message "$($it.Title): $($_.Exception.Message)"
+                    }
+                }
+            }
+            Write-WinWardenLog -Component 'Revert' -Level OK -SessionId $session.Id -Message "$($it.Title) reverted to Windows default."
+        }
+        Sync-WinWardenPolicyFiles -Entries $synced
+        Dismount-WinWardenHives
+        Update-WinWardenSession -Session $session -Set @{ Status = 'Completed'; Finished = (Get-Date).ToString('o') }
+        $results += [pscustomobject]@{ SessionId = $session.Id; Status = 'Completed' }
+    }
+    return $results
+}
+#endregion
+
+#region Repairs and tools ---------------------------------------------------------------------
+function Invoke-WinWardenRepair {
+    <# Runs a one-shot repair (Repairs.ps1: Invoke-WinWardenRepair_<Handler>), journaled in its own session. #>
+    param([Parameter(Mandatory)][string]$Id)
+    $it = (Get-WinWardenItem -Id $Id)[0]
+    if ($it.Kind -ne 'Repair') { throw "$Id is not a repair." }
+    if (-not $it.Supported) { throw "$($it.Title) is not supported here: $($it.UnsupportedReason)" }
+    $session = New-WinWardenSession -Mode Repair -Items @($Id)
+    Write-WinWardenLog -Component 'Repair' -SessionId $session.Id -Message "Running repair: $($it.Title)"
+    if ($it.BackupNetwork) {
+        $bk = Backup-WinWardenNetworkConfig
+        Update-WinWardenSession -Session $session -Set @{ Summary = @{ NetworkBackup = $bk } }
+    }
+    $fn = "Invoke-WinWardenRepair_$($it.Handler)"
+    try {
+        $out = & $fn -Item $it
+        Add-WinWardenJournal -Session $session -Entry @{ ItemId = $Id; Result = 'OK' }
+        Update-WinWardenSession -Session $session -Set @{ Status = 'Completed'; Finished = (Get-Date).ToString('o') }
+        Write-WinWardenLog -Component 'Repair' -Level OK -SessionId $session.Id -Message "$($it.Title) completed.$(if ($it.RequiresReboot) { ' Restart required.' })"
+        return [pscustomobject]@{ SessionId = $session.Id; Status = 'Completed'; Output = $out; NeedsReboot = [bool]$it.RequiresReboot }
+    } catch {
+        Add-WinWardenJournal -Session $session -Entry @{ ItemId = $Id; Result = 'Error'; Error = $_.Exception.Message }
+        Update-WinWardenSession -Session $session -Set @{ Status = 'Failed'; Finished = (Get-Date).ToString('o') }
+        Write-WinWardenLog -Component 'Repair' -Level ERROR -SessionId $session.Id -Message "$($it.Title) failed: $($_.Exception.Message)"
+        return [pscustomobject]@{ SessionId = $session.Id; Status = 'Failed'; Error = $_.Exception.Message }
+    }
+}
+
+function Invoke-WinWardenTool {
+    <#
+        Runs a read-only tool (Tools.ps1: Invoke-WinWardenTool_<Handler>).
+        Tools return { Title; Sections = @( @{ Title; Text } | @{ Title; Rows } ) }.
+    #>
+    param([Parameter(Mandatory)][string]$Id, [string]$OutFile)
+    $it = (Get-WinWardenItem -Id $Id)[0]
+    if ($it.Kind -ne 'Tool') { throw "$Id is not a tool." }
+    if (-not $it.Supported) { throw "$($it.Title) is not supported here: $($it.UnsupportedReason)" }
+    Write-WinWardenLog -Component 'Tool' -Message "Running tool: $($it.Title)"
+    $result = & "Invoke-WinWardenTool_$($it.Handler)" -Item $it
+    if (-not $result.Title) { $result | Add-Member -NotePropertyName Title -NotePropertyValue $it.Title -Force }
+    if ($OutFile) {
+        ConvertTo-WinWardenHtml -Title $result.Title -Sections $result.Sections | Set-Content -LiteralPath $OutFile -Encoding UTF8
+        Write-WinWardenLog -Component 'Tool' -Level OK -Message "Report saved to $OutFile"
+    }
+    return $result
+}
+#endregion
+
+#region Ad-hoc changes, undo everything, drift, score history ------------------------------
+function Register-WinWardenAdhocItem {
+    <#
+        Registers a synthetic tweak (not in the catalog) so manager actions - service start types,
+        task states, context menu entries, hosts edits - go through the normal snapshot/undo engine.
+    #>
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Title, [string]$Description = '',
+        [Parameter(Mandatory)][object[]]$Actions, [string]$Risk = 'Safe', [string[]]$Warnings)
+    $cat = Import-WinWardenCatalog
+    $item = [pscustomobject]@{
+        Id = $Id; Title = $Title; Description = $Description; Kind = 'Tweak'; Risk = $Risk
+        Category = 'Custom'; CategoryTitle = 'Custom changes'; Group = 'Managers'; Recommended = $false
+        Supported = $true; UnsupportedReason = $null; Reversible = $true; Warnings = $Warnings; Actions = @($Actions); Adhoc = $true
+    }
+    $cat.ById[$Id] = $item
+    return $item
+}
+
+function Invoke-WinWardenAdhoc {
+    <# Applies one ad-hoc change in its own session (undoable from History). No restore point: changes are small. #>
+    param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Title, [string]$Description = '',
+        [Parameter(Mandatory)][object[]]$Actions, [string]$Risk = 'Safe', [string]$Source = 'Manager')
+    $null = Register-WinWardenAdhocItem -Id $Id -Title $Title -Description $Description -Actions $Actions -Risk $Risk
+    return (Invoke-WinWardenApply -Id $Id -ProfileName "${Source}: $Title" -NoRestorePoint)
+}
+
+function Get-WinWardenUndoAllPlan {
+    <# Apply sessions that still have changes in effect, newest first. #>
+    foreach ($s in Get-WinWardenSessions) {
+        if ($s.Mode -ne 'Apply' -or $s.Status -eq 'RolledBack') { continue }
+        $left = @(@($s.Items) | Where-Object { $_ -notin @($s.UndoneItems) })
+        if ($left.Count) { [pscustomobject]@{ Id = $s.Id; Profile = $s.Profile; Created = $s.Created; Remaining = $left.Count } }
+    }
+}
+
+function Undo-WinWardenAll {
+    <#
+        Restores the state from before WinWarden's first change: undoes every session newest-first, so each
+        snapshot is applied on top of the state it was taken from.
+    #>
+    $plan = @(Get-WinWardenUndoAllPlan)
+    if (-not $plan) { Write-WinWardenLog -Component 'Undo' -Level WARN -Message 'Nothing to undo: no WinWarden change is in effect.'; return @() }
+    Write-WinWardenLog -Component 'Undo' -Message "Restoring original state: undoing $($plan.Count) session(s)."
+    $n = 0
+    $results = foreach ($p in $plan) {
+        $n++
+        if (Test-WinWardenCancel) { Write-WinWardenLog -Component 'Undo' -Level WARN -Message 'Cancelled by user.'; break }
+        Send-WinWardenProgress -Current $n -Total $plan.Count -Text "Undoing session $($p.Id)"
+        $r = Undo-WinWardenSession -SessionId $p.Id
+        if ($r) { [pscustomobject]@{ Session = $p.Id; Status = $r.Status; Restored = $r.Restored; Failed = $r.Failed } }
+    }
+    return @($results)
+}
+
+function Get-WinWardenDrift {
+    <# Tweaks WinWarden applied (and you did not undo) that are no longer in effect - typically reset by Windows Update. #>
+    $cat = Import-WinWardenCatalog
+    $active = @(Get-WinWardenActiveItems | Where-Object { $cat.ById.ContainsKey($_) -and $cat.ById[$_].Kind -eq 'Tweak' -and -not $cat.ById[$_].Adhoc })
+    if (-not $active) { return @() }
+    return @(Invoke-WinWardenAudit -Id $active | Where-Object { $_.Status -in 'NotApplied', 'Partial' })
+}
+
+function Invoke-WinWardenDriftCheck {
+    <# Logs drift, optionally notifies (toast) and/or re-applies the drifted tweaks. Returns the drifted items. #>
+    param([switch]$Fix, [switch]$Notify)
+    $drift = @(Get-WinWardenDrift)
+    if (-not $drift) { Write-WinWardenLog -Component 'Drift' -Level OK -Message 'No drift: every active tweak is still in effect.'; return @() }
+    Write-WinWardenLog -Component 'Drift' -Level WARN -Message "$($drift.Count) tweak(s) were reverted outside WinWarden: $(($drift | ForEach-Object { $_.Title }) -join ', ')"
+    if ($Notify) { Show-WinWardenToast -Title 'WinWarden: settings were reverted' -Text "$($drift.Count) privacy tweak(s) were changed back (often by Windows Update). Open WinWarden to re-apply." }
+    if ($Fix) { Invoke-WinWardenApply -Id @($drift | ForEach-Object { $_.Id }) -ProfileName 'Drift fix' | Out-Null }
+    return $drift
+}
+
+function Add-WinWardenScorePoint {
+    <# Appends the privacy score to Logs\score-history.jsonl (at most one point per hour unless it changed). #>
+    param([Parameter(Mandatory)]$Audit)
+    $file = Join-Path (Get-WinWardenDataPath -Child Logs) 'score-history.jsonl'
+    $score = Get-WinWardenPrivacyScore -Audit $Audit
+    $applied = @($Audit | Where-Object { $_.Kind -eq 'Tweak' -and $_.Status -eq 'Applied' }).Count
+    $last = $null
+    if (Test-Path -LiteralPath $file) { $l = Get-Content -LiteralPath $file -Tail 1 -Encoding UTF8; if ($l) { try { $last = $l | ConvertFrom-Json } catch { } } }
+    if ($last -and $last.Score -eq $score -and ((Get-Date) - [datetime]$last.Time).TotalHours -lt 1) { return }
+    $line = ([pscustomobject]@{ Time = (Get-Date).ToString('o'); Score = $score; Applied = $applied } | ConvertTo-Json -Compress)
+    [IO.File]::AppendAllText($file, $line + [Environment]::NewLine, (New-Object Text.UTF8Encoding($false)))
+}
+
+function Get-WinWardenScoreHistory {
+    param([int]$Days = 90)
+    $file = Join-Path (Get-WinWardenDataPath -Child Logs) 'score-history.jsonl'
+    if (-not (Test-Path -LiteralPath $file)) { return @() }
+    $since = (Get-Date).AddDays(-$Days)
+    return @(Get-Content -LiteralPath $file -Encoding UTF8 | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } } | Where-Object { $_ -and [datetime]$_.Time -ge $since })
+}
+#endregion

@@ -1,0 +1,751 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="WinWarden" Width="1360" Height="880" MinWidth="1100" MinHeight="700"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13"
+        Background="{DynamicResource Bg}" Foreground="{DynamicResource Fg}" UseLayoutRounding="True">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="52" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+    <Window.Resources>
+        <!-- Catalog item row -->
+        <DataTemplate x:Key="ItemRow">
+            <Border x:Name="card" Padding="14,11" Margin="0,0,6,6" CornerRadius="5" BorderThickness="1"
+                    Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="3"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <!-- risk stripe -->
+                    <Border Grid.Column="0" Width="3" CornerRadius="2" Margin="-8,-4,0,-4" HorizontalAlignment="Left">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource Ok}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Risk}" Value="Moderate"><Setter Property="Background" Value="{DynamicResource Warn}"/></DataTrigger>
+                                    <DataTrigger Binding="{Binding Risk}" Value="Advanced"><Setter Property="Background" Value="{DynamicResource Err}"/></DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                    </Border>
+                    <CheckBox Grid.Column="1" Margin="8,1,12,0" VerticalAlignment="Top"
+                              IsChecked="{Binding IsSelected, Mode=TwoWay}" IsEnabled="{Binding CanSelect}"
+                              Visibility="{Binding IsTweak, Converter={StaticResource BoolVis}}" ToolTip="Select to apply or revert"/>
+                    <StackPanel Grid.Column="2" Margin="0,0,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource Fg}"/>
+                            <TextBlock Text="&#xE7E8;" FontFamily="{StaticResource Icons}" Margin="8,3,0,0" FontSize="12"
+                                       Foreground="{DynamicResource Warn}" ToolTip="Restart required"
+                                       Visibility="{Binding RequiresReboot, Converter={StaticResource BoolVis}}"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding Description}" TextWrapping="Wrap" Margin="0,3,0,0" Foreground="{DynamicResource FgMuted}"/>
+                        <TextBlock Text="{Binding Warnings}" TextWrapping="Wrap" Margin="0,5,0,0" Foreground="{DynamicResource Warn}"
+                                   Visibility="{Binding HasWarnings, Converter={StaticResource BoolVis}}"/>
+                        <TextBlock Text="{Binding UnsupportedReason}" Margin="0,4,0,0" FontStyle="Italic" Foreground="{DynamicResource FgDim}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Supported}" Value="False"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <Border Margin="0,8,0,0" Padding="8,6" CornerRadius="3" Background="{DynamicResource Bg}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                                Visibility="{Binding ShowDetails, Converter={StaticResource BoolVis}}">
+                            <TextBlock Text="{Binding Details}" TextWrapping="Wrap" FontFamily="{StaticResource Mono}" FontSize="11" Foreground="{DynamicResource FgMuted}"/>
+                        </Border>
+                    </StackPanel>
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,0,0,0">
+                        <Border>
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource Badge}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Status}" Value="Applied">
+                                            <Setter Property="Background" Value="{DynamicResource OkSoft}"/><Setter Property="BorderBrush" Value="{DynamicResource Ok}"/>
+                                            <Setter Property="TextElement.Foreground" Value="{DynamicResource Ok}"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Status}" Value="Partial">
+                                            <Setter Property="Background" Value="{DynamicResource WarnSoft}"/><Setter Property="BorderBrush" Value="{DynamicResource Warn}"/>
+                                            <Setter Property="TextElement.Foreground" Value="{DynamicResource Warn}"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding StatusText}"/>
+                        </Border>
+                        <Border>
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource Badge}">
+                                    <Setter Property="TextElement.Foreground" Value="{DynamicResource Ok}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Risk}" Value="Moderate"><Setter Property="TextElement.Foreground" Value="{DynamicResource Warn}"/></DataTrigger>
+                                        <DataTrigger Binding="{Binding Risk}" Value="Advanced"><Setter Property="TextElement.Foreground" Value="{DynamicResource Err}"/></DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding Risk}"/>
+                        </Border>
+                        <Button Content="{Binding RunLabel}" Tag="{Binding Id}" Margin="10,-4,0,0" Padding="16,4"
+                                IsEnabled="{Binding Supported}" Visibility="{Binding IsRunnable, Converter={StaticResource BoolVis}}"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                    <Setter TargetName="card" Property="BorderBrush" Value="{DynamicResource AccentLine}"/>
+                    <Setter TargetName="card" Property="Background" Value="#0C1722"/>
+                </DataTrigger>
+                <Trigger SourceName="card" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="card" Property="BorderBrush" Value="{DynamicResource AccentLine}"/>
+                </Trigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <!-- Sidebar entry -->
+        <DataTemplate x:Key="NavRow">
+            <Grid Height="34">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="{Binding Glyph}" FontFamily="{StaticResource Icons}" FontSize="15" Width="22" VerticalAlignment="Center" TextAlignment="Center">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Margin" Value="8,0,10,0"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsChild}" Value="True"><Setter Property="Margin" Value="24,0,10,0"/><Setter Property="FontSize" Value="13"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <TextBlock Grid.Column="1" Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Visibility="{Binding ShowLabel, Converter={StaticResource BoolVis}}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsHeader}" Value="True">
+                                    <Setter Property="FontFamily" Value="{StaticResource Mono}"/><Setter Property="FontSize" Value="11"/><Setter Property="Foreground" Value="{DynamicResource FgMuted}"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <Border Grid.Column="2" CornerRadius="8" Padding="6,0" Margin="0,0,6,0" VerticalAlignment="Center" Background="{DynamicResource AccentSoft}"
+                        BorderBrush="{DynamicResource AccentLine}" BorderThickness="1" Visibility="{Binding HasBadge, Converter={StaticResource BoolVis}}">
+                    <TextBlock Text="{Binding Badge}" FontFamily="{StaticResource Mono}" FontSize="10" Foreground="{DynamicResource Accent}"/>
+                </Border>
+                <TextBlock Grid.Column="3" Text="{Binding Chevron}" FontFamily="{StaticResource Icons}" FontSize="9" Margin="0,0,10,0"
+                           VerticalAlignment="Center" Foreground="{DynamicResource FgDim}" Visibility="{Binding ShowLabel, Converter={StaticResource BoolVis}}"/>
+            </Grid>
+        </DataTemplate>
+
+        <Style x:Key="NavItem" TargetType="ListBoxItem">
+            <Setter Property="Visibility" Value="{Binding Visible, Converter={StaticResource BoolVis}}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ToolTip" Value="{Binding Label}"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Grid Margin="6,1">
+                            <Border x:Name="b" Background="Transparent" CornerRadius="4"/>
+                            <Border x:Name="bar" Width="3" HorizontalAlignment="Left" CornerRadius="2" Margin="0,7" Background="{DynamicResource Accent}" Visibility="Collapsed" Effect="{StaticResource Glow}"/>
+                            <ContentPresenter/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="b" Property="Background" Value="{DynamicResource AccentSoft}"/>
+                                <Setter TargetName="bar" Property="Visibility" Value="Visible"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="PlainItem" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate></Setter.Value></Setter>
+        </Style>
+        <Style x:Key="ItemList" TargetType="ListBox">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="ItemTemplate" Value="{StaticResource ItemRow}"/>
+            <Setter Property="ItemContainerStyle" Value="{StaticResource PlainItem}"/>
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+            <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
+            <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
+            <Setter Property="VirtualizingPanel.IsVirtualizingWhenGrouping" Value="True"/>
+            <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel"/>
+        </Style>
+        <GroupStyle x:Key="ItemGroups">
+            <GroupStyle.HeaderTemplate>
+                <DataTemplate>
+                    <StackPanel Orientation="Horizontal" Margin="2,16,0,8">
+                        <TextBlock Text="// " FontFamily="{StaticResource Mono}" Foreground="{DynamicResource Accent}"/>
+                        <TextBlock Text="{Binding Name}" FontFamily="{StaticResource Mono}" FontWeight="SemiBold" Foreground="{DynamicResource FgMuted}"/>
+                        <TextBlock Text="{Binding ItemCount, StringFormat=' [{0}]'}" FontFamily="{StaticResource Mono}" Foreground="{DynamicResource FgDim}"/>
+                    </StackPanel>
+                </DataTemplate>
+            </GroupStyle.HeaderTemplate>
+        </GroupStyle>
+    </Window.Resources>
+
+    <Grid x:Name="RootGrid">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="52"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Title bar (custom chrome) -->
+        <Border Grid.Row="0" Background="{DynamicResource HeaderBg}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                    <Border Width="30" Height="30" CornerRadius="4" BorderBrush="{DynamicResource Accent}" BorderThickness="1.5" Effect="{StaticResource Glow}">
+                        <TextBlock Text="&#xE72E;" FontFamily="{StaticResource Icons}" FontSize="15" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                        <TextBlock FontFamily="{StaticResource Mono}" FontSize="15" FontWeight="Bold">
+                            <Run Text="WinWarden" Foreground="{DynamicResource Fg}"/><Run Text=" //" Foreground="{DynamicResource Accent}"/>
+                        </TextBlock>
+                        <TextBlock x:Name="Tagline" Text="GUARD YOUR PRIVACY. KEEP YOUR SYSTEM." FontFamily="{StaticResource Mono}" FontSize="9" Foreground="{DynamicResource FgDim}"/>
+                    </StackPanel>
+                </StackPanel>
+                <Grid Grid.Column="1" MaxWidth="440" Margin="28,0" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
+                    <TextBox x:Name="SearchBox" Padding="30,6,8,6" ToolTip="Search everything (Ctrl+F, Esc to clear)" FontFamily="{StaticResource Mono}" FontSize="12"/>
+                    <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" Margin="11,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Accent}" IsHitTestVisible="False"/>
+                    <TextBlock x:Name="SearchHint" Text="search tweaks, tools, repairs...   [Ctrl+F]" Margin="32,0,0,0" VerticalAlignment="Center"
+                               FontFamily="{StaticResource Mono}" FontSize="12" Foreground="{DynamicResource FgDim}" IsHitTestVisible="False"/>
+                </Grid>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
+                    <TextBlock Text="PROFILE" Style="{StaticResource MonoText}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <ComboBox x:Name="ProfileBox" Width="130"/>
+                    <Button x:Name="ProfileSelect" Content="Select" Margin="6,0,0,0" ToolTip="Select every item of this profile"/>
+                    <ToggleButton x:Name="ModeToggle" Margin="12,0,0,0" ToolTip="Advanced mode shows Advanced (red) items and technical details">
+                        <TextBlock x:Name="ModeText" Text="ADVANCED" FontFamily="{StaticResource Mono}" FontSize="11"/>
+                    </ToggleButton>
+                    <Border x:Name="AdminBadge" Style="{StaticResource Badge}" Margin="12,0,14,0" VerticalAlignment="Center" Padding="8,3">
+                        <TextBlock x:Name="AdminText" Text="ADMIN"/>
+                    </Border>
+                </StackPanel>
+                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Top" WindowChrome.IsHitTestVisibleInChrome="True">
+                    <Button x:Name="WinMin" Style="{StaticResource ChromeBtn}" Content="&#xE921;" ToolTip="Minimize"/>
+                    <Button x:Name="WinMax" Style="{StaticResource ChromeBtn}" Content="&#xE922;" ToolTip="Maximize"/>
+                    <Button x:Name="WinClose" Style="{StaticResource CloseBtn}" Content="&#xE8BB;" ToolTip="Close"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Body -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="NavColumn" Width="236"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Border Background="{DynamicResource SidebarBg}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+                <ListBox x:Name="Nav" Background="Transparent" BorderThickness="0" Margin="0,10,0,10"
+                         ItemTemplate="{StaticResource NavRow}" ItemContainerStyle="{StaticResource NavItem}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+            </Border>
+
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <!-- Restart banner -->
+                <Border x:Name="RestartBanner" Visibility="Collapsed" Margin="24,14,24,0" Padding="14,10" CornerRadius="5"
+                        Background="{DynamicResource WarnSoft}" BorderBrush="{DynamicResource Warn}" BorderThickness="1">
+                    <DockPanel LastChildFill="False">
+                        <TextBlock DockPanel.Dock="Left" Text="&#xE7E8;" FontFamily="{StaticResource Icons}" Foreground="{DynamicResource Warn}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <TextBlock DockPanel.Dock="Left" Text="Restart required to finish applying some changes." Foreground="{DynamicResource Warn}" VerticalAlignment="Center"/>
+                        <Button x:Name="BannerDismiss" DockPanel.Dock="Right" Content="Later" Style="{StaticResource GhostBtn}" Margin="6,0,0,0"/>
+                        <Button x:Name="BannerRestart" DockPanel.Dock="Right" Content="Restart now"/>
+                    </DockPanel>
+                </Border>
+
+                <Grid Grid.Row="1" x:Name="Pages">
+                    <!-- Dashboard -->
+                    <ScrollViewer x:Name="Page_Dashboard" VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="26,20,12,24">
+                            <TextBlock Text="// SYSTEM STATUS" Style="{StaticResource Kicker}"/>
+                            <TextBlock Text="Dashboard" Style="{StaticResource H1}" Margin="0,0,0,18"/>
+                            <WrapPanel>
+                                <Border Style="{StaticResource Card}" Width="280">
+                                    <StackPanel>
+                                        <TextBlock Text="PRIVACY SCORE" Style="{StaticResource H2}"/>
+                                        <Grid Width="170" Height="170" HorizontalAlignment="Center">
+                                            <Ellipse Stroke="{DynamicResource Line}" StrokeThickness="10" Margin="5"/>
+                                            <Ellipse Stroke="{DynamicResource Surface2}" StrokeThickness="1" Margin="20" StrokeDashArray="2 3"/>
+                                            <Path x:Name="ScoreArc" Stroke="{DynamicResource Accent}" StrokeThickness="10" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Effect="{StaticResource Glow}"/>
+                                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <TextBlock x:Name="ScoreText" Text="--" FontFamily="{StaticResource Mono}" FontSize="44" FontWeight="Bold" HorizontalAlignment="Center"
+                                                           Foreground="{DynamicResource Accent}" Effect="{StaticResource GlowSoft}"/>
+                                                <TextBlock Text="/ 100" Style="{StaticResource MonoText}" HorizontalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock x:Name="ScoreHint" Style="{StaticResource Muted}" Margin="0,12,0,0" Text="Scanning your system..."/>
+                                    </StackPanel>
+                                </Border>
+                                <StackPanel>
+                                    <Border Style="{StaticResource Card}" Width="420">
+                                        <StackPanel>
+                                            <TextBlock Text="SCORE HISTORY (90 DAYS)" Style="{StaticResource H2}"/>
+                                            <Grid Height="88">
+                                                <Canvas x:Name="HistCanvas" ClipToBounds="True">
+                                                    <Polyline x:Name="HistLine" Stroke="{DynamicResource Accent}" StrokeThickness="2" Effect="{StaticResource GlowSoft}"/>
+                                                </Canvas>
+                                                <TextBlock x:Name="HistEmpty" Style="{StaticResource Muted}" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                                           Text="History builds up as you use WinWarden."/>
+                                            </Grid>
+                                            <TextBlock x:Name="HistText" Style="{StaticResource MonoText}" Margin="0,8,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="DriftCard" Style="{StaticResource Card}" Width="420">
+                                        <StackPanel>
+                                            <TextBlock Text="DRIFT GUARD" Style="{StaticResource H2}"/>
+                                            <TextBlock x:Name="DriftText" Style="{StaticResource Muted}" Text="Checking..."/>
+                                            <TextBlock x:Name="DriftList" Style="{StaticResource MonoText}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                                <Button x:Name="DriftFix" Content="Re-apply reverted tweaks" Style="{StaticResource AccentBtn}" Visibility="Collapsed"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel>
+                                    <Border Style="{StaticResource Card}" Width="320">
+                                        <StackPanel>
+                                            <TextBlock Text="THIS PC" Style="{StaticResource H2}"/>
+                                            <TextBlock x:Name="SysText" Style="{StaticResource Muted}" LineHeight="20"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Card}" Width="320">
+                                        <StackPanel>
+                                            <TextBlock Text="LAST SESSION" Style="{StaticResource H2}"/>
+                                            <TextBlock x:Name="LastSessionText" Style="{StaticResource Muted}" Text="No changes made yet." LineHeight="20"/>
+                                            <Button x:Name="DashHistory" Content="Open history" HorizontalAlignment="Left" Margin="0,10,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </WrapPanel>
+                            <TextBlock Text="QUICK ACTIONS" Style="{StaticResource H2}" Margin="0,8,0,10"/>
+                            <WrapPanel>
+                                <Button x:Name="QaBalanced" Style="{StaticResource AccentBtn}" Margin="0,0,8,8" Content="Preview Balanced profile"/>
+                                <Button x:Name="QaPrivacy" Margin="0,0,8,8" Content="Preview Privacy profile"/>
+                                <Button x:Name="QaAudit" Margin="0,0,8,8" Content="Re-scan system"/>
+                                <Button x:Name="QaNetHealth" Margin="0,0,8,8" Content="Network health report"/>
+                                <Button x:Name="QaSupport" Margin="0,0,8,8" Content="Support report"/>
+                            </WrapPanel>
+                            <TextBlock Text="COVERAGE BY CATEGORY" Style="{StaticResource H2}" Margin="0,14,0,10"/>
+                            <ItemsControl x:Name="CatStats">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,9" MaxWidth="760" HorizontalAlignment="Left">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="210"/><ColumnDefinition Width="360"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Title}" Foreground="{DynamicResource Fg}"/>
+                                            <ProgressBar Grid.Column="1" Value="{Binding Percent, Mode=OneWay}" Maximum="100" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="2" Text="{Binding Text}" Margin="12,0,0,0" Style="{StaticResource MonoText}"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="SAFETY CHECKS" Style="{StaticResource H2}" Margin="0,14,0,10"/>
+                            <ItemsControl x:Name="PreflightList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                            <TextBlock Text="{Binding Level}" Width="52" FontFamily="{StaticResource Mono}" FontWeight="SemiBold">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Ok}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Level}" Value="Warn"><Setter Property="Foreground" Value="{DynamicResource Warn}"/></DataTrigger>
+                                                            <DataTrigger Binding="{Binding Level}" Value="Fail"><Setter Property="Foreground" Value="{DynamicResource Err}"/></DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding Name}" Width="170" Foreground="{DynamicResource Fg}"/>
+                                            <TextBlock Text="{Binding Message}" Foreground="{DynamicResource FgMuted}" TextWrapping="Wrap" MaxWidth="640"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- Generic item page -->
+                    <Grid x:Name="Page_Items" Visibility="Collapsed" Margin="26,20,12,0">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <StackPanel Margin="0,0,14,0">
+                            <TextBlock x:Name="ItemsKicker" Style="{StaticResource Kicker}"/>
+                            <TextBlock x:Name="ItemsTitle" Style="{StaticResource H1}"/>
+                            <TextBlock x:Name="ItemsSub" Style="{StaticResource Muted}" Margin="0,4,0,0"/>
+                        </StackPanel>
+                        <DockPanel Grid.Row="1" Margin="0,12,14,6" LastChildFill="False">
+                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                <RadioButton x:Name="ChipAll" Style="{StaticResource Chip}" Content="ALL" GroupName="StatusFilter" IsChecked="True"/>
+                                <RadioButton x:Name="ChipApplied" Style="{StaticResource Chip}" Content="APPLIED" GroupName="StatusFilter"/>
+                                <RadioButton x:Name="ChipNot" Style="{StaticResource Chip}" Content="NOT APPLIED" GroupName="StatusFilter"/>
+                            </StackPanel>
+                            <Button x:Name="SelClearPage" DockPanel.Dock="Right" Content="Clear" Style="{StaticResource GhostBtn}"/>
+                            <Button x:Name="SelPage" DockPanel.Dock="Right" Content="Select all" Margin="0,0,6,0"/>
+                            <Button x:Name="SelRecommended" DockPanel.Dock="Right" Content="Select recommended" Margin="0,0,6,0"/>
+                        </DockPanel>
+                        <ListBox x:Name="ItemsList" Grid.Row="2" Style="{StaticResource ItemList}"/>
+                    </Grid>
+
+                    <!-- Apps -->
+                    <Grid x:Name="Page_Apps" Visibility="Collapsed" Margin="26,20,24,12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="// APPS" Style="{StaticResource Kicker}"/>
+                            <TextBlock Text="Apps" Style="{StaticResource H1}"/>
+                            <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0" Text="Remove pre-installed apps, install programs with winget, and manage OneDrive / Edge. App removal cannot be undone automatically; removed apps can be reinstalled from the Microsoft Store."/>
+                        </StackPanel>
+                        <TabControl Grid.Row="1" Margin="0,10,0,0">
+                            <TabItem Header="REMOVE APPS">
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                    <WrapPanel Margin="0,0,0,10">
+                                        <TextBlock Text="Remove for" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <ComboBox x:Name="AppScope" Width="160" SelectedIndex="0">
+                                            <ComboBoxItem Content="All users"/>
+                                            <ComboBoxItem Content="Current user only"/>
+                                        </ComboBox>
+                                        <CheckBox x:Name="AppProv" Content="Also remove for new users" IsChecked="True" Margin="14,0,14,0"/>
+                                        <Button x:Name="AppsSelSafe" Content="Select safe" Margin="0,0,6,0"/>
+                                        <Button x:Name="AppsRefresh" Content="Refresh" Margin="0,0,6,0"/>
+                                        <Button x:Name="AppsRemove" Content="Remove selected" Style="{StaticResource DangerBtn}"/>
+                                    </WrapPanel>
+                                    <DataGrid x:Name="AppsGrid" Grid.Row="1">
+                                        <DataGrid.Columns>
+                                            <DataGridTemplateColumn Header="" Width="44">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate><CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" HorizontalAlignment="Center" IsEnabled="{Binding Installed}"/></DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTextColumn Header="APP" Binding="{Binding Name}" Width="230" IsReadOnly="True"/>
+                                            <DataGridTextColumn Header="RATING" Binding="{Binding Recommendation}" Width="110" IsReadOnly="True"/>
+                                            <DataGridTextColumn Header="INSTALLED" Binding="{Binding InstalledText}" Width="90" IsReadOnly="True"/>
+                                            <DataGridTextColumn Header="VERSION" Binding="{Binding Version}" Width="140" IsReadOnly="True"/>
+                                            <DataGridTextColumn Header="PACKAGE" Binding="{Binding Package}" Width="*" IsReadOnly="True"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </TabItem>
+                            <TabItem Header="INSTALL PROGRAMS">
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                    <WrapPanel Margin="0,0,0,10">
+                                        <TextBlock x:Name="WingetState" VerticalAlignment="Center" Margin="0,0,14,0" Style="{StaticResource MonoText}"/>
+                                        <Button x:Name="InstallSelected" Content="Install selected" Style="{StaticResource AccentBtn}"/>
+                                    </WrapPanel>
+                                    <DataGrid x:Name="InstallGrid" Grid.Row="1">
+                                        <DataGrid.Columns>
+                                            <DataGridTemplateColumn Header="" Width="44">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate><CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" HorizontalAlignment="Center"/></DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTextColumn Header="PROGRAM" Binding="{Binding Name}" Width="240" IsReadOnly="True"/>
+                                            <DataGridTextColumn Header="CATEGORY" Binding="{Binding Category}" Width="170" IsReadOnly="True"/>
+                                            <DataGridTextColumn Header="WINGET ID" Binding="{Binding Package}" Width="*" IsReadOnly="True"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </TabItem>
+                            <TabItem Header="ONEDRIVE, EDGE &amp; UPDATES">
+                                <ListBox x:Name="AppsItemsList" Style="{StaticResource ItemList}"/>
+                            </TabItem>
+                        </TabControl>
+                    </Grid>
+
+                    <!-- Network overview -->
+                    <Grid x:Name="Page_NetOverview" Visibility="Collapsed" Margin="26,20,24,12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <DockPanel LastChildFill="False">
+                            <StackPanel DockPanel.Dock="Left">
+                                <TextBlock Text="// NETWORK" Style="{StaticResource Kicker}"/>
+                                <TextBlock Text="Network overview" Style="{StaticResource H1}"/>
+                            </StackPanel>
+                            <Button x:Name="NetRefresh" DockPanel.Dock="Right" Content="Refresh" VerticalAlignment="Bottom"/>
+                        </DockPanel>
+                        <DataGrid x:Name="NetGrid" Grid.Row="1" Margin="0,14,0,10" AutoGenerateColumns="True" IsReadOnly="True" MaxHeight="260"/>
+                        <TextBox x:Name="NetWifi" Grid.Row="2" IsReadOnly="True" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="NoWrap"
+                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+                    </Grid>
+
+                    <!-- Services manager -->
+                    <Grid x:Name="Page_Services" Visibility="Collapsed" Margin="26,20,24,12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="// SYSTEM / SERVICES" Style="{StaticResource Kicker}"/>
+                            <TextBlock Text="Services" Style="{StaticResource H1}"/>
+                            <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0" Text="Every change is its own session in History and can be undone. Critical Windows services are protected and cannot be set to Manual or Disabled."/>
+                        </StackPanel>
+                        <WrapPanel Grid.Row="1" Margin="0,12,0,10">
+                            <TextBox x:Name="SvcSearch" Width="240" Height="32" VerticalAlignment="Center" ToolTip="Filter by name" FontFamily="{StaticResource Mono}"/>
+                            <ComboBox x:Name="SvcFilter" Width="180" Margin="8,0,0,0" SelectedIndex="0">
+                                <ComboBoxItem Content="All services"/><ComboBoxItem Content="Third-party only"/>
+                                <ComboBoxItem Content="Changed by WinWarden"/><ComboBoxItem Content="Running"/>
+                            </ComboBox>
+                            <TextBlock Text="SET START TYPE" Style="{StaticResource MonoText}" VerticalAlignment="Center" Margin="18,0,8,0"/>
+                            <Button x:Name="SvcAuto" Content="Automatic" Margin="0,0,6,0"/>
+                            <Button x:Name="SvcDelayed" Content="Delayed" Margin="0,0,6,0"/>
+                            <Button x:Name="SvcManual" Content="Manual" Margin="0,0,6,0"/>
+                            <Button x:Name="SvcDisabled" Content="Disabled" Style="{StaticResource DangerBtn}" Margin="0,0,6,0"/>
+                            <Button x:Name="SvcRefresh" Content="Refresh" Style="{StaticResource GhostBtn}"/>
+                        </WrapPanel>
+                        <DataGrid x:Name="SvcGrid" Grid.Row="2" IsReadOnly="True">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="SERVICE" Binding="{Binding DisplayName}" Width="280"/>
+                                <DataGridTextColumn Header="NAME" Binding="{Binding Name}" Width="170"/>
+                                <DataGridTextColumn Header="START TYPE" Binding="{Binding StartupType}" Width="130"/>
+                                <DataGridTextColumn Header="STATE" Binding="{Binding State}" Width="90"/>
+                                <DataGridTextColumn Header="PUBLISHER" Binding="{Binding Publisher}" Width="100"/>
+                                <DataGridTextColumn Header="WinWarden" Binding="{Binding Changed}" Width="70"/>
+                                <DataGridTextColumn Header="PROTECTED" Binding="{Binding Critical}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <TextBlock x:Name="SvcDesc" Grid.Row="3" Style="{StaticResource Muted}" Margin="0,10,0,0" MinHeight="36"/>
+                    </Grid>
+
+                    <!-- Startup & tasks -->
+                    <Grid x:Name="Page_Startup" Visibility="Collapsed" Margin="26,20,24,12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="// SYSTEM / STARTUP" Style="{StaticResource Kicker}"/>
+                            <TextBlock Text="Startup &amp; tasks" Style="{StaticResource H1}"/>
+                        </StackPanel>
+                        <TabControl Grid.Row="1" Margin="0,10,0,0">
+                            <TabItem Header="STARTUP APPS">
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                    <WrapPanel Margin="0,0,0,10">
+                                        <Button x:Name="StartDisable" Content="Disable selected" Margin="0,0,6,0"/>
+                                        <Button x:Name="StartEnable" Content="Enable selected" Margin="0,0,6,0"/>
+                                        <Button x:Name="StartRefresh" Content="Refresh" Style="{StaticResource GhostBtn}"/>
+                                    </WrapPanel>
+                                    <DataGrid x:Name="StartGrid" Grid.Row="1" IsReadOnly="True">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="NAME" Binding="{Binding Name}" Width="220"/>
+                                            <DataGridTextColumn Header="ENABLED" Binding="{Binding Enabled}" Width="80"/>
+                                            <DataGridTextColumn Header="LOCATION" Binding="{Binding Location}" Width="170"/>
+                                            <DataGridTextColumn Header="COMMAND" Binding="{Binding Command}" Width="*"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </TabItem>
+                            <TabItem Header="SCHEDULED TASKS">
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                    <WrapPanel Margin="0,0,0,10">
+                                        <CheckBox x:Name="TaskShowMs" Content="Show Microsoft tasks" Margin="0,0,14,0"/>
+                                        <Button x:Name="TaskDisable" Content="Disable selected" Margin="0,0,6,0"/>
+                                        <Button x:Name="TaskEnable" Content="Enable selected" Margin="0,0,6,0"/>
+                                        <Button x:Name="TaskRefresh" Content="Refresh" Style="{StaticResource GhostBtn}"/>
+                                    </WrapPanel>
+                                    <DataGrid x:Name="TaskGrid" Grid.Row="1" IsReadOnly="True">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="TASK" Binding="{Binding TaskName}" Width="230"/>
+                                            <DataGridTextColumn Header="PATH" Binding="{Binding TaskPath}" Width="200"/>
+                                            <DataGridTextColumn Header="STATE" Binding="{Binding State}" Width="80"/>
+                                            <DataGridTextColumn Header="FLAG" Binding="{Binding Flag}" Width="160"/>
+                                            <DataGridTextColumn Header="ACTION" Binding="{Binding Action}" Width="*"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </TabItem>
+                        </TabControl>
+                    </Grid>
+
+                    <!-- Context menu cleaner -->
+                    <Grid x:Name="Page_Menu" Visibility="Collapsed" Margin="26,20,24,12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="// SYSTEM / CONTEXT MENU" Style="{StaticResource Kicker}"/>
+                            <TextBlock Text="Context menu cleaner" Style="{StaticResource H1}"/>
+                            <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0" Text="Hide right-click entries added by programs. Commands are hidden with LegacyDisable, shell extensions are blocked by CLSID - both fully reversible."/>
+                        </StackPanel>
+                        <WrapPanel Grid.Row="1" Margin="0,12,0,10">
+                            <CheckBox x:Name="MenuShowWin" Content="Show Windows entries" Margin="0,0,14,0"/>
+                            <Button x:Name="MenuHide" Content="Hide selected" Margin="0,0,6,0"/>
+                            <Button x:Name="MenuShow" Content="Show selected" Margin="0,0,6,0"/>
+                            <Button x:Name="MenuRefresh" Content="Refresh" Style="{StaticResource GhostBtn}"/>
+                        </WrapPanel>
+                        <DataGrid x:Name="MenuGrid" Grid.Row="2" IsReadOnly="True">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="ENTRY" Binding="{Binding Name}" Width="240"/>
+                                <DataGridTextColumn Header="APPLIES TO" Binding="{Binding Scope}" Width="140"/>
+                                <DataGridTextColumn Header="TYPE" Binding="{Binding Type}" Width="90"/>
+                                <DataGridTextColumn Header="HIDDEN" Binding="{Binding Hidden}" Width="70"/>
+                                <DataGridTextColumn Header="TARGET" Binding="{Binding Target}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+
+                    <!-- Hosts editor -->
+                    <Grid x:Name="Page_Hosts" Visibility="Collapsed" Margin="26,20,24,12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="// SYSTEM / HOSTS" Style="{StaticResource Kicker}"/>
+                            <TextBlock Text="Hosts file editor" Style="{StaticResource H1}"/>
+                            <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0" Text="Edits are validated before saving, and every save is an undoable session. The optional blocklist is downloaded only when you ask for it and is kept between WinWarden markers."/>
+                        </StackPanel>
+                        <WrapPanel Grid.Row="1" Margin="0,12,0,10">
+                            <Button x:Name="HostsSave" Content="Save" Style="{StaticResource AccentBtn}" Margin="0,0,6,0"/>
+                            <Button x:Name="HostsValidate" Content="Validate" Margin="0,0,6,0"/>
+                            <Button x:Name="HostsReload" Content="Reload from disk" Margin="0,0,18,0"/>
+                            <Button x:Name="HostsBlock" Content="Add ad/malware blocklist..." Margin="0,0,6,0"/>
+                            <Button x:Name="HostsUnblock" Content="Remove WinWarden blocklist" Style="{StaticResource DangerBtn}"/>
+                        </WrapPanel>
+                        <TextBox x:Name="HostsBox" Grid.Row="2" AcceptsReturn="True" AcceptsTab="True" FontFamily="{StaticResource Mono}" FontSize="12"
+                                 TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+                        <TextBlock x:Name="HostsStatus" Grid.Row="3" Style="{StaticResource MonoText}" Margin="0,8,0,0"/>
+                    </Grid>
+
+                    <!-- History -->
+                    <Grid x:Name="Page_History" Visibility="Collapsed" Margin="26,20,24,12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="// AUDIT TRAIL" Style="{StaticResource Kicker}"/>
+                            <TextBlock Text="History" Style="{StaticResource H1}"/>
+                            <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0" Text="Every change is recorded with a snapshot of the previous state. Undo restores that exact state."/>
+                        </StackPanel>
+                        <WrapPanel Grid.Row="1" Margin="0,12,0,10">
+                            <Button x:Name="HistUndo" Content="Undo selected session" Style="{StaticResource AccentBtn}" Margin="0,0,6,0"/>
+                            <Button x:Name="HistReport" Content="Open report" Margin="0,0,6,0"/>
+                            <Button x:Name="HistFolder" Content="Open session folder" Margin="0,0,6,0"/>
+                            <Button x:Name="HistRefresh" Content="Refresh" Margin="0,0,6,0"/>
+                            <Button x:Name="HistRestore" Content="System Restore..." Margin="0,0,18,0" ToolTip="Opens Windows System Restore (rstrui.exe)"/>
+                            <Button x:Name="HistUndoAll" Content="Restore original state" Style="{StaticResource DangerBtn}" ToolTip="Undo every WinWarden change, newest first"/>
+                        </WrapPanel>
+                        <DataGrid x:Name="HistGrid" Grid.Row="2" IsReadOnly="True">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="SESSION" Binding="{Binding Id}" Width="200"/>
+                                <DataGridTextColumn Header="MODE" Binding="{Binding Mode}" Width="80"/>
+                                <DataGridTextColumn Header="STATUS" Binding="{Binding Status}" Width="150"/>
+                                <DataGridTextColumn Header="SOURCE" Binding="{Binding Profile}" Width="260"/>
+                                <DataGridTextColumn Header="ITEMS" Binding="{Binding Count}" Width="60"/>
+                                <DataGridTextColumn Header="UNDONE" Binding="{Binding Undone}" Width="70"/>
+                                <DataGridTextColumn Header="STARTED" Binding="{Binding Started}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+
+                    <!-- Logs -->
+                    <Grid x:Name="Page_Logs" Visibility="Collapsed" Margin="26,20,24,12">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <DockPanel Margin="0,0,0,12" LastChildFill="False">
+                            <StackPanel DockPanel.Dock="Left">
+                                <TextBlock Text="// LIVE LOG" Style="{StaticResource Kicker}"/>
+                                <TextBlock Text="Logs" Style="{StaticResource H1}"/>
+                            </StackPanel>
+                            <Button x:Name="LogsClear" DockPanel.Dock="Right" Content="Clear view" VerticalAlignment="Bottom"/>
+                            <Button x:Name="LogsFolder" DockPanel.Dock="Right" Content="Open logs folder" Margin="0,0,6,0" VerticalAlignment="Bottom"/>
+                        </DockPanel>
+                        <TextBox x:Name="LogBox" Grid.Row="1" IsReadOnly="True" FontFamily="{StaticResource Mono}" FontSize="12" TextWrapping="NoWrap"
+                                 Foreground="{DynamicResource Ok}" Background="{DynamicResource Bg}"
+                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+                    </Grid>
+
+                    <!-- Settings -->
+                    <ScrollViewer x:Name="Page_Settings" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="26,20,24,20" MaxWidth="780" HorizontalAlignment="Left">
+                            <TextBlock Text="// CONFIG" Style="{StaticResource Kicker}"/>
+                            <TextBlock Text="Settings" Style="{StaticResource H1}" Margin="0,0,0,18"/>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="APPEARANCE" Style="{StaticResource H2}"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="Accent colour" Width="190" VerticalAlignment="Center"/>
+                                        <ComboBox x:Name="AccentBox" SelectedIndex="0" Width="180">
+                                            <ComboBoxItem Content="Neon cyan"/><ComboBoxItem Content="Matrix green"/><ComboBoxItem Content="Synth magenta"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="SAFETY" Style="{StaticResource H2}"/>
+                                    <CheckBox x:Name="SetRestorePoint" Content="Create a System Restore point before applying changes (recommended)" IsChecked="True" Margin="0,0,0,10"/>
+                                    <CheckBox x:Name="SetRollback" Content="Roll back the whole session automatically if one step fails" Margin="0,0,0,10"/>
+                                    <CheckBox x:Name="SetPolicySync" Content="Mirror policy tweaks into Local Group Policy (visible in gpedit.msc)" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="PolicySyncNote" Style="{StaticResource Muted}" Text="Snapshots and logs are always written, whatever you choose here."/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="TARGET USERS (PER-USER TWEAKS)" Style="{StaticResource H2}"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="Apply per-user tweaks to" Width="190" VerticalAlignment="Center"/>
+                                        <ComboBox x:Name="TargetBox" Width="280"/>
+                                    </StackPanel>
+                                    <TextBlock Style="{StaticResource Muted}" Margin="0,10,0,0" Text="'All users' also includes the Default profile, so accounts created later get the same settings. Machine-wide tweaks always apply to the whole PC."/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="CONFIGURATION FILES" Style="{StaticResource H2}"/>
+                                    <WrapPanel>
+                                        <Button x:Name="CfgImport" Content="Import config and select its items" Margin="0,0,6,6"/>
+                                        <Button x:Name="CfgExport" Content="Export current selection" Margin="0,0,6,6"/>
+                                        <Button x:Name="OpenData" Content="Open data folder" Margin="0,0,6,6"/>
+                                    </WrapPanel>
+                                    <TextBlock Style="{StaticResource MonoText}" Text="WinWarden.cmd -Config file.json -Silent"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="ABOUT" Style="{StaticResource H2}"/>
+                                    <TextBlock x:Name="AboutText" Style="{StaticResource Muted}" LineHeight="20"/>
+                                    <TextBlock Style="{StaticResource MonoText}" Margin="0,8,0,0" Text="Ctrl+F search  |  Esc clear search  |  Ctrl+Enter preview selection"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- Action bar -->
+        <Border Grid.Row="2" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="18,10">
+            <DockPanel LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left" Text="&gt;_" FontFamily="{StaticResource Mono}" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBlock x:Name="SelSummary" DockPanel.Dock="Left" VerticalAlignment="Center" FontFamily="{StaticResource Mono}" FontSize="12" Text="nothing selected"/>
+                <Button x:Name="BtnRevert" DockPanel.Dock="Right" Content="Revert selected" Margin="6,0,0,0" ToolTip="Restore the previous state of the selected (applied) tweaks"/>
+                <Button x:Name="BtnApply" DockPanel.Dock="Right" Content="APPLY" Style="{StaticResource AccentBtn}" Margin="6,0,0,0" Padding="26,7" FontFamily="{StaticResource Mono}"/>
+                <Button x:Name="BtnPreview" DockPanel.Dock="Right" Content="Preview changes" Margin="6,0,0,0" ToolTip="Ctrl+Enter"/>
+                <Button x:Name="BtnClear" DockPanel.Dock="Right" Content="Clear selection" Style="{StaticResource GhostBtn}" Margin="6,0,0,0"/>
+                <CheckBox x:Name="BarRestorePoint" DockPanel.Dock="Right" Content="Restore point" IsChecked="True" Margin="0,0,14,0" ToolTip="Create a System Restore point before applying"/>
+            </DockPanel>
+        </Border>
+
+        <!-- Toast -->
+        <Border x:Name="Toast" Grid.Row="1" Grid.RowSpan="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,70" MaxWidth="460"
+                Padding="16,12" CornerRadius="5" Background="{DynamicResource Surface2}" BorderBrush="{DynamicResource Accent}" BorderThickness="1"
+                Effect="{StaticResource GlowSoft}" Visibility="Collapsed" IsHitTestVisible="False">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE73E;" FontFamily="{StaticResource Icons}" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                <TextBlock x:Name="ToastText" TextWrapping="Wrap" MaxWidth="400" Foreground="{DynamicResource Fg}"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Busy overlay -->
+        <Grid x:Name="Busy" Grid.RowSpan="3" Background="#D0030508" Visibility="Collapsed">
+            <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource AccentLine}" BorderThickness="1" CornerRadius="6"
+                    Width="720" Padding="24" HorizontalAlignment="Center" VerticalAlignment="Center" Effect="{StaticResource GlowSoft}">
+                <StackPanel>
+                    <TextBlock Text="// EXECUTING" Style="{StaticResource Kicker}"/>
+                    <TextBlock x:Name="BusyTitle" FontSize="17" FontWeight="SemiBold" Text="Working..."/>
+                    <TextBlock x:Name="BusyText" Style="{StaticResource MonoText}" Margin="0,6,0,12"/>
+                    <ProgressBar x:Name="BusyBar" IsIndeterminate="True"/>
+                    <TextBox x:Name="BusyLog" Height="230" Margin="0,14,0,14" IsReadOnly="True" FontFamily="{StaticResource Mono}" FontSize="11"
+                             Foreground="{DynamicResource Ok}" Background="{DynamicResource Bg}" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"/>
+                    <Button x:Name="BusyCancel" Content="Cancel after current step" HorizontalAlignment="Right"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

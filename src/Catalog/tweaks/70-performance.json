@@ -1,0 +1,119 @@
+{
+  "Category": "Performance",
+  "Title": "Performance & System",
+  "Icon": "",
+  "Order": 70,
+  "Groups": ["Startup & Power", "Gaming", "Background", "System"],
+  "Items": [
+    {
+      "Id": "Perf.StartupDelay", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Startup & Power",
+      "Title": "Remove startup app delay",
+      "Description": "Startup apps launch immediately after sign-in instead of after Windows' artificial delay.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize", "Name": "StartupDelayInMSec", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize", "Name": "WaitForIdleState", "Value": 0, "Default": { "Delete": true } }
+      ]
+    },
+    {
+      "Id": "Perf.FastStartup", "Kind": "Tweak", "Risk": "Safe", "Recommended": false, "Group": "Startup & Power",
+      "Title": "Disable Fast Startup",
+      "Description": "Shut down performs a full shutdown. Fixes dual-boot, driver and 'uptime never resets' issues; cold boot becomes a little slower.",
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power", "Name": "HiberbootEnabled", "Value": 0, "Default": { "Value": 1 } } ]
+    },
+    {
+      "Id": "Perf.Hibernation", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "Startup & Power",
+      "Title": "Disable hibernation",
+      "Description": "Deletes hiberfil.sys and frees several GB of disk space.",
+      "Warnings": ["Hibernate and Fast Startup stop working.", "On laptops, the battery can drain fully during long sleep."],
+      "Actions": [ { "Type": "Exec", "Label": "powercfg /hibernate off",
+        "Apply": "powercfg.exe /hibernate off",
+        "Revert": "powercfg.exe /hibernate on",
+        "Test": "(Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power' -ErrorAction Stop).HibernateEnabled -eq 0" } ]
+    },
+    {
+      "Id": "Perf.UltimatePlan", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "Startup & Power", "Requires": ["Desktop"],
+      "Title": "Ultimate Performance power plan",
+      "Description": "Adds and activates the hidden Ultimate Performance plan (no CPU power saving). Hidden automatically on laptops.",
+      "Warnings": ["Higher power draw and heat at idle."],
+      "Actions": [ { "Type": "Exec", "Label": "powercfg Ultimate Performance",
+        "Apply": "$o = powercfg.exe /duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61; $g = [regex]::Match(($o -join ' '), '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}').Value; if (-not $g) { throw 'Could not create the power plan.' }; powercfg.exe /setactive $g",
+        "Revert": "powercfg.exe /setactive 381b4222-f694-41f0-9685-ff5bb260df2e",
+        "Test": "(powercfg.exe /getactivescheme) -notmatch '381b4222-f694-41f0-9685-ff5bb260df2e|a1841308-3541-4fab-bc81-f71556f20b4a|8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'" } ]
+    },
+    {
+      "Id": "Perf.GameDVR", "Kind": "Tweak", "Risk": "Safe", "Recommended": false, "Group": "Gaming",
+      "Title": "Disable Game DVR background recording",
+      "Description": "Stops the Game Bar from recording gameplay in the background, which costs FPS.",
+      "Warnings": ["Game Bar captures and 'record what happened' stop working."],
+      "Actions": [
+        { "Type": "Registry", "Path": "HKCU:\\System\\GameConfigStore", "Name": "GameDVR_Enabled", "Value": 0, "Default": { "Value": 1 } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR", "Name": "AppCaptureEnabled", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\GameDVR", "Name": "AllowGameDVR", "Value": 0 }
+      ]
+    },
+    {
+      "Id": "Perf.GPUScheduling", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "Gaming", "RequiresReboot": true,
+      "Title": "Hardware-accelerated GPU scheduling",
+      "Description": "Lets the GPU manage its own memory scheduling; can reduce latency in games. Requires a supported GPU and driver.",
+      "Warnings": ["On some older GPUs/drivers this can cause stutter; revert if you see problems."],
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers", "Name": "HwSchMode", "Value": 2, "Default": { "Value": 1 } } ]
+    },
+    {
+      "Id": "Perf.BackgroundApps", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "Background",
+      "Title": "Block Store apps from running in the background",
+      "Description": "Microsoft Store apps can no longer run in the background, saving CPU, RAM and battery.",
+      "Warnings": ["Store apps (Teams, Phone Link, Mail...) stop sending notifications while closed."],
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy", "Name": "LetAppsRunInBackground", "Value": 2 } ]
+    },
+    {
+      "Id": "Perf.StorageSense", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "Background",
+      "Title": "Disable Storage Sense",
+      "Description": "Windows stops deleting temporary files, Recycle Bin content and old Downloads automatically.",
+      "Warnings": ["Files in Downloads and the Recycle Bin are no longer cleaned automatically; use the Maintenance cleanup instead."],
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\StorageSense\\Parameters\\StoragePolicy", "Name": "01", "Value": 0 } ]
+    },
+    {
+      "Id": "Perf.ReservedStorage", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "System",
+      "Title": "Disable reserved storage",
+      "Description": "Frees the ~7 GB Windows reserves for updates.",
+      "Warnings": ["Updates may fail when the disk is almost full.", "Cannot be changed while an update is pending."],
+      "Actions": [ { "Type": "Exec", "Label": "Set-WindowsReservedStorageState",
+        "Apply": "Set-WindowsReservedStorageState -State Disabled -ErrorAction Stop",
+        "Revert": "Set-WindowsReservedStorageState -State Enabled -ErrorAction Stop",
+        "Test": "(Get-WindowsReservedStorageState -ErrorAction Stop).ReservedStorageState -eq 'Disabled'" } ]
+    },
+    {
+      "Id": "Perf.VisualEffects", "Kind": "Tweak", "Risk": "Safe", "Recommended": false, "Group": "System", "RestartExplorer": true,
+      "Title": "Visual effects: best performance",
+      "Description": "Turns off window and taskbar animations for a snappier feel on slower PCs.",
+      "Actions": [
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects", "Name": "VisualFXSetting", "Value": 2, "Default": { "Value": 0 } },
+        { "Type": "Registry", "Path": "HKCU:\\Control Panel\\Desktop\\WindowMetrics", "Name": "MinAnimate", "Kind": "String", "Value": "0", "Default": { "Value": "1" } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "TaskbarAnimations", "Value": 0, "Default": { "Value": 1 } }
+      ]
+    },
+    {
+      "Id": "Perf.LongPaths", "Kind": "Tweak", "Risk": "Safe", "Recommended": false, "Group": "System",
+      "Title": "Enable long file paths",
+      "Description": "Allows paths longer than 260 characters for apps that support it (developers, deep folder trees).",
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\FileSystem", "Name": "LongPathsEnabled", "Value": 1, "Default": { "Value": 0 } } ]
+    },
+    {
+      "Id": "Perf.ServicesManual", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "System",
+      "Title": "Set unneeded services to Manual",
+      "Description": "Conservative list: Downloaded Maps Manager and the retail demo service. They still start on demand.",
+      "Warnings": ["Offline maps update only when the Maps app is opened."],
+      "Actions": [
+        { "Type": "Service", "Name": "MapsBroker", "StartupType": "Manual", "Default": "AutomaticDelayed" },
+        { "Type": "Service", "Name": "RetailDemo", "StartupType": "Disabled", "Default": "Manual" }
+      ]
+    },
+    {
+      "Id": "Perf.SearchIndexing", "Kind": "Tweak", "Risk": "Advanced", "Recommended": false, "Group": "System",
+      "Title": "Disable Windows Search indexing",
+      "Description": "Stops the indexer (WSearch) from scanning your files.",
+      "Warnings": ["Searching in Start, File Explorer and Outlook becomes very slow.", "Outlook search may stop finding mail entirely."],
+      "Actions": [ { "Type": "Service", "Name": "WSearch", "StartupType": "Disabled", "Stop": true, "Default": "AutomaticDelayed" } ]
+    }
+  ]
+}

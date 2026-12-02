@@ -1,0 +1,255 @@
+<div align="center">
+
+# WinWarden
+
+**Guard your privacy. Keep your system.**
+
+A privacy, debloat, hardening, browser, network and maintenance toolkit for Windows 11 (and Windows 10 22H2),
+with a modern GUI, a full command line, and **real, snapshot-based undo for every change**.
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-00E5FF.svg)](LICENSE)
+![Windows 11](https://img.shields.io/badge/Windows-11%20%7C%2010%2022H2-0B111A)
+![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207-39FF88)
+![Tests](https://img.shields.io/badge/tests-35%20passing-39FF88)
+
+**English** · [العربية](README.ar.md)
+
+![Dashboard](docs/screenshots/dashboard.png)
+
+</div>
+
+---
+
+## Contents
+- [Why WinWarden](#why-winwarden)
+- [Features](#features)
+- [Quick start](#quick-start)
+- [Command line](#command-line)
+- [Safety model](#safety-model)
+- [Catalog](#catalog)
+- [Screenshots](#screenshots)
+- [Testing](#testing)
+- [Building from source](#building-from-source)
+- [Project layout](#project-layout)
+- [FAQ](#faq)
+- [Disclaimer](#disclaimer)
+- [Credits and license](#credits-and-license)
+
+## Why WinWarden
+Most Windows "debloat" tools either change things you cannot easily take back, or "undo" by writing
+hard-coded default values that may not match what *your* PC had. WinWarden takes a different approach:
+
+- **Before every change it records the exact current value** (registry value and type, service start type,
+  scheduled-task state, optional feature, firewall rules, DNS servers, file contents) in a session snapshot.
+- **Undo puts that exact state back**, per tweak, per session, or for everything at once.
+- **Nothing is applied without a preview** that shows *what changes, the current value and the new value*,
+  and every Moderate/Advanced item must be acknowledged one by one.
+- The same engine drives the GUI, an interactive console menu and a scriptable CLI.
+
+## Features
+
+| Area | What you get |
+|---|---|
+| **Privacy & telemetry** | Diagnostic data minimum, telemetry services/tasks, firewall blocking of the telemetry client, advertising ID, activity history, inking/typing, online speech, location, Find My Device, Edge and Office telemetry |
+| **Ads & suggestions** | Start/Settings/lock-screen suggestions, silent app installs, Bing in search, search highlights, Widgets, Microsoft 365 promotions, Edge shopping/rewards |
+| **AI features** | Copilot (policy and app), Recall (policy and optional feature on NPU PCs), Click to Do, AI in Edge, Paint and Notepad |
+| **Browser hardening** | Firefox, Chrome and Brave enterprise policies: telemetry, Privacy Sandbox ad APIs, Gemini/AI, sponsored content, tracking protection, DoH. Shown only for installed browsers |
+| **Security hardening** | Defender network protection, PUA blocking, Defender sandbox, LSA protection, WPBT, SMBv1 and PowerShell 2.0 removal, AutoPlay, process auditing |
+| **Windows Update** | Security-focused deferral, no auto-restart, active hours, driver exclusion, P2P delivery off (Windows Update is never fully disabled) |
+| **Interface & performance** | Taskbar, Start, File Explorer, classic context menu, dark mode, startup delay, Fast Startup, hibernation, GPU scheduling, power plan (desktop only), visual effects |
+| **Apps** | Remove pre-installed apps (rated Safe / Optional / Unsafe) for current or all users, install programs with winget, OneDrive and Edge removal |
+| **Network** | 10 diagnostics (connectivity test with MTU and traceroute, DNS benchmark, active connections, proxy and hosts inspectors, Wi-Fi report...), 16 repairs with automatic network backup, DNS providers with DoH, random Wi-Fi MAC, LLMNR/NetBIOS/WPAD hardening, per-program internet blocker, connection-drop monitor |
+| **System managers** | Services (critical services protected), startup apps and scheduled tasks, context-menu cleaner, hosts editor with optional blocklist |
+| **Tools** | Privacy score, camera/microphone/location access history with revoke, hardware and disk health, battery report, crash analyzer, driver backup, support report |
+| **Drift guard** | Detects tweaks that Windows Update or apps silently reverted, notifies you, re-applies with one click |
+| **Local Group Policy sync** | Policy tweaks are also written to `Registry.pol`, so they appear in `gpedit.msc` |
+| **Profiles** | Balanced, Privacy, Gaming, Work, Laptop, Minimal, plus exportable JSON configs for other PCs |
+
+## Quick start
+
+1. Download `WinWarden.ps1` and `WinWarden.cmd` from the [latest release](../../releases/latest) into the same folder.
+   Optionally verify them against `SHA256SUMS.txt`:
+   ```powershell
+   Get-FileHash .\WinWarden.ps1 -Algorithm SHA256
+   ```
+2. Double-click **`WinWarden.cmd`**. It asks for administrator rights (UAC) and opens the GUI.
+3. In the GUI:
+   - The **Dashboard** shows your privacy score and what is still open.
+   - Tick tweaks in any category, or pick a profile and press **Select**.
+   - Press **Preview changes** to see every value before and after, confirm each warning, then **Apply**.
+   - Everything you change appears in **History**, where you can undo it.
+
+> Prefer the console? Run `WinWarden.cmd -TUI` for an interactive menu, or see the command line below.
+
+**Requirements:** Windows 11 or Windows 10 22H2 (build 19045+), Windows PowerShell 5.1 (built in) or PowerShell 7,
+administrator rights to apply changes. A restore point is created before changes when System Protection is on.
+
+## Command line
+
+| Command | Purpose |
+|---|---|
+| `WinWarden.cmd` | Open the GUI |
+| `WinWarden.cmd -TUI` | Interactive console menu |
+| `WinWarden.cmd -List [-Category Privacy]` | List catalog items (no admin needed) |
+| `WinWarden.cmd -Audit [-Out audit.html]` | Status of every tweak and the privacy score |
+| `WinWarden.cmd -Profile Balanced -DryRun` | Preview a profile without changing anything |
+| `WinWarden.cmd -Profile Privacy [-Silent -AcceptRisk]` | Apply a profile |
+| `WinWarden.cmd -Apply Id1,Id2` | Apply specific items |
+| `WinWarden.cmd -Config my.json [-Silent]` / `-Export my.json` | Apply / save a configuration |
+| `WinWarden.cmd -Revert Id1,Id2` | Revert items (newest snapshot, else the known Windows default) |
+| `WinWarden.cmd -Sessions` / `-Undo -Session <id>` | List sessions / undo one session |
+| `WinWarden.cmd -UndoAll` | Undo every WinWarden change, newest first |
+| `WinWarden.cmd -DriftCheck [-Fix] [-Notify]` | Find (and re-apply) tweaks that were reverted |
+| `WinWarden.cmd -Repair <Id>` / `-Tool <Id> [-Out r.html]` | Run a repair / a diagnostic tool |
+| `WinWarden.cmd -BlockApp <exe>` / `-UnblockApp <exe>` | Block / unblock a program's internet access |
+
+Options:
+- `-User <name>`, `-AllUsers` or `-DefaultProfile`: target other user hives for per-user tweaks.
+- `-NoRestorePoint`: skip the System Restore point.
+- `-RollbackOnError`: undo the whole session if one step fails.
+- `-Silent`: no prompts. Moderate and Advanced items additionally need `-AcceptRisk`.
+
+**Exit codes:** `0` success · `1` completed with errors · `2` blocked (preflight, invalid usage or risk not accepted) · `3` success, restart required.
+
+## Safety model
+
+```
+Preflight → Plan (dry-run) → acknowledge every warning → Restore point → Snapshot → Apply → Journal → Verify → HTML report
+```
+
+- **Preflight checks:** administrator rights, PowerShell language mode, Windows build, pending reboot, free disk space,
+  System Protection, modified Windows images, and the SHA-256 of the embedded catalog. A failing check blocks all changes.
+- **Snapshots** are written *before* each action and flushed immediately, so even an interrupted run stays undoable.
+- **Risk levels:**
+  - **Safe:** no side effects on Microsoft services.
+  - **Moderate:** a documented side effect.
+  - **Advanced:** hidden unless Advanced mode is on.
+- **Not reversible** (clearly marked, and confirmed separately): app removal, OneDrive and Edge removal.
+- **Risky network repairs** first back up IP/DNS settings, Wi-Fi profiles and the firewall policy into an
+  Administrators-only folder, with a one-click restore.
+- **Deliberately excluded:**
+  - Disabling Microsoft Defender.
+  - Disabling Windows Update completely.
+  - Removing the Microsoft Store.
+  - Anything related to licensing or activation.
+
+Data lives in `%ProgramData%\WinWarden`:
+
+| Folder | Contents |
+|---|---|
+| `Sessions\<id>\` | Session metadata, snapshot and journal |
+| `Logs\` | Structured JSONL log, score history, connection-drop log |
+| `Reports\` | HTML reports |
+| `Backups\` | Network backups (Administrators only), drivers, app associations |
+| `bin\` | A copy of WinWarden used by scheduled tasks (`\WinWarden\` in Task Scheduler) |
+
+## Catalog
+The catalog is declarative JSON: `src/Catalog/tweaks/*.json` for tweaks, and `src/Catalog/lists/` for profiles and app lists.
+Each item has an `Id`, a `Risk`, `Warnings`, build and hardware requirements, and a list of actions.
+
+Action types:
+- `Registry`, `Service`, `Task`, `Feature`
+- `FirewallRule`, `FirewallGroup`, `Dns`
+- `File`, `AppxRemove`
+- `Exec`: PowerShell code with `Apply`, `Revert` and `Test`, taken only from the hash-verified catalog.
+
+**Adding a tweak usually needs no code:** add a JSON item, run the tests, then run the build.
+
+```json
+{
+  "Id": "Privacy.AdvertisingId", "Kind": "Tweak", "Risk": "Safe", "Recommended": true,
+  "Title": "Disable advertising ID",
+  "Description": "Apps can no longer use your advertising ID to show personalized ads.",
+  "Actions": [
+    { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo",
+      "Name": "Enabled", "Value": 0, "Default": { "Value": 1 } }
+  ]
+}
+```
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Privacy](docs/screenshots/privacy.png) | ![Browsers (Advanced mode)](docs/screenshots/browsers-advanced.png) |
+| ![Network repairs](docs/screenshots/network-repairs.png) | ![Services](docs/screenshots/services.png) |
+
+Accent colour can be switched in Settings (cyan / green / magenta):
+
+![Green accent](docs/screenshots/dashboard-green.png)
+
+## Testing
+
+**1. Automated tests**
+
+They are safe on a real PC: they write only under `HKCU:\Software\WinWarden-Test` and a temporary folder, and need no Pester.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-WinWarden.ps1
+```
+They cover:
+- Catalog validation and every embedded `Exec` script.
+- Profiles.
+- Snapshot → apply → undo/revert.
+- Rollback on error, drift detection and undo-all.
+- `Registry.pol` round-trip, the hosts and context-menu editors, and critical-service protection.
+- The build.
+
+**2. Preview on your own PC without changing anything**
+```powershell
+.\WinWarden.cmd -Audit
+.\WinWarden.cmd -Profile Privacy -DryRun
+```
+
+
+## Building from source
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File build\Build.ps1
+```
+`dist\WinWarden.ps1` is a single self-contained script with every source file inlined. All JSON, XAML and C# resources are
+embedded as base64, and the catalog SHA-256 is stamped into it. `dist\WinWarden.cmd` launches it, and `dist\SHA256SUMS.txt`
+holds the file hash.
+
+## Project layout
+```
+src/
+  WinWarden.ps1, WinWarden.cmd     entry point and launcher
+  Core/                    Common, Logging, Catalog, UserHive, StateStore, Preflight, Report, Engine, Policy (+PolicyFile.cs)
+  Actions/                 Registry, System (Service/Task/Feature), Network (Firewall/DNS), Exec (+Appx), File, Dispatch
+  Modules/                 Repairs, Tools, Apps, Managers, Automation
+  UI/                      Cli, Tui, Gui, ViewModels.cs, Xaml/ (cyber theme, main window, dialogs)
+  Catalog/                 tweaks/*.json (categories), lists/ (profiles, apps)
+build/Build.ps1            single-file build
+tests/Test-WinWarden.ps1       automated test suite
+docs/screenshots/
+```
+
+## FAQ
+
+**Will this break Windows Update or Defender?**
+No. WinWarden never disables either. Update items only defer or reschedule, and the Security category *strengthens* Defender.
+
+**How do I undo everything?**
+In the GUI, go to *History → Restore original state*. From the command line, run `WinWarden.cmd -UndoAll`.
+App removals cannot be undone automatically; reinstall those apps from the Microsoft Store.
+
+**Windows Update turned some settings back on.**
+Enable *Maintenance → Drift guard*. It notifies you, and the Dashboard can re-apply them with one click.
+
+**Does it phone home?**
+No. WinWarden makes network requests only when you run a tool that needs one:
+- Connectivity test, DNS benchmark or public IP lookup.
+- The optional hosts blocklist download.
+- winget, when you install or upgrade programs.
+
+## Disclaimer
+WinWarden changes system settings. It is provided **as is, without warranty of any kind** (see [LICENSE](LICENSE)).
+Read the preview and the warnings before applying, and keep System Protection enabled so a restore point is created.
+WinWarden is not affiliated with or endorsed by Microsoft. Windows, Edge, Copilot and other product names are trademarks
+of their respective owners.
+
+## Credits and license
+- **Research:** the design was informed by studying three excellent MIT-licensed projects,
+  [WinUtil](https://github.com/ChrisTitusTech/winutil), [Win11Debloat](https://github.com/Raphire/Win11Debloat) and
+  [Sophia Script for Windows](https://github.com/farag2/Sophia-Script-for-Windows).
+  See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for what was referenced.
+- **License:** WinWarden is released under the [MIT License](LICENSE).

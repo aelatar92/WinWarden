@@ -1,0 +1,68 @@
+{
+  "Category": "Maintenance",
+  "Title": "Maintenance & Repair",
+  "Icon": "",
+  "Order": 80,
+  "Groups": ["Cleanup", "Repair", "Automation"],
+  "Items": [
+    {
+      "Id": "Maint.CleanTemp", "Kind": "Repair", "Risk": "Safe", "Group": "Cleanup", "Handler": "CleanTemp",
+      "Title": "Clean temporary files",
+      "Description": "Deletes files older than 1 day from the user and Windows temp folders. Files in use are skipped."
+    },
+    {
+      "Id": "Maint.DiskCleanup", "Kind": "Repair", "Risk": "Safe", "Group": "Cleanup", "Handler": "DiskCleanup",
+      "Title": "Run Disk Cleanup",
+      "Description": "Runs the built-in Disk Cleanup silently on the system drive (thumbnails, error reports, delivery optimization cache, old logs)."
+    },
+    {
+      "Id": "Maint.ComponentCleanup", "Kind": "Repair", "Risk": "Safe", "Group": "Cleanup", "Handler": "ComponentCleanup",
+      "Title": "Clean the component store (WinSxS)",
+      "Description": "Removes superseded Windows update components with DISM. Installed updates can still be uninstalled. Can take 10+ minutes."
+    },
+    {
+      "Id": "Maint.SystemRepair", "Kind": "Repair", "Risk": "Moderate", "Group": "Repair", "Handler": "SystemRepair",
+      "Title": "Repair Windows system files (DISM + SFC)",
+      "Description": "Repairs the Windows image from Windows Update (DISM RestoreHealth), then verifies and repairs protected system files (SFC). Can take 15-30 minutes.",
+      "Warnings": ["Needs an internet connection; keep the PC plugged in."]
+    },
+    {
+      "Id": "Maint.ResetWindowsUpdate", "Kind": "Repair", "Risk": "Moderate", "Group": "Repair", "Handler": "ResetWindowsUpdate",
+      "Title": "Reset Windows Update components",
+      "Description": "Stops update services, renames the SoftwareDistribution and catroot2 caches (kept as backups) and restarts the services. Fixes stuck or failing updates.",
+      "Warnings": ["Update history in Settings will appear empty afterwards."]
+    },
+    {
+      "Id": "Maint.CreateRestorePoint", "Kind": "Repair", "Risk": "Safe", "Group": "Repair", "Handler": "CreateRestorePoint",
+      "Title": "Create a restore point now",
+      "Description": "Creates a System Restore point immediately (bypassing Windows' once-per-day limit)."
+    },
+    {
+      "Id": "Maint.WeeklyCleanupTask", "Kind": "Tweak", "Risk": "Safe", "Group": "Automation",
+      "Title": "Weekly cleanup task",
+      "Description": "Registers a scheduled task (Task Scheduler > WinWarden) that cleans temporary files every Sunday at 12:00.",
+      "Actions": [ { "Type": "Exec", "Label": "Scheduled task WinWarden\\Weekly Cleanup",
+        "Apply": "Register-WinWardenMaintenanceTask -Name 'Weekly Cleanup'",
+        "Revert": "Unregister-ScheduledTask -TaskPath '\\WinWarden\\' -TaskName 'Weekly Cleanup' -Confirm:$false -ErrorAction SilentlyContinue",
+        "Test": "$null -ne (Get-ScheduledTask -TaskPath '\\WinWarden\\' -TaskName 'Weekly Cleanup' -ErrorAction SilentlyContinue)" } ]
+    },
+    {
+      "Id": "Maint.DriftGuard", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Automation",
+      "Title": "Drift guard (notify when settings are reverted)",
+      "Description": "Daily and at sign-in, checks whether Windows Update or an app changed any of your active WinWarden tweaks back, and shows a notification. Re-applying stays your choice (Dashboard > Drift).",
+      "Actions": [ { "Type": "Exec", "Label": "Scheduled task WinWarden\\Drift Guard",
+        "Apply": "Register-WinWardenDriftTask",
+        "Revert": "Unregister-WinWardenDriftTask",
+        "Test": "$null -ne (Get-ScheduledTask -TaskPath '\\WinWarden\\' -TaskName 'Drift Guard' -ErrorAction SilentlyContinue)" } ]
+    },
+    {
+      "Id": "Maint.ReapplyAfterUpdate", "Kind": "Tweak", "Risk": "Safe", "Group": "Automation",
+      "Title": "Re-apply my tweaks after Windows upgrades",
+      "Description": "At sign-in, checks whether Windows was upgraded to a new build since the last run; if so, silently re-applies every tweak that is still active from your WinWarden sessions.",
+      "Actions": [ { "Type": "Exec", "Label": "Scheduled task WinWarden\\Reapply after upgrade",
+        "Apply": "Register-WinWardenReapplyTask",
+        "Revert": "Unregister-WinWardenReapplyTask",
+        "Test": "$null -ne (Get-ScheduledTask -TaskPath '\\WinWarden\\' -TaskName 'Reapply after upgrade' -ErrorAction SilentlyContinue)" } ]
+    }
+  ]
+}

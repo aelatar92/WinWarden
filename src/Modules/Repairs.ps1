@@ -1,0 +1,285 @@
+<#
+    Modules/Repairs.ps1 : handlers for 'Repair' catalog items (Invoke-WinWardenRepair_<Handler>).
+
+    Repairs are one-shot operations. They are journaled by Invoke-WinWardenRepair, and the risky network
+    ones get an automatic network backup first (catalog flag "BackupNetwork": true).
+    Each handler throws on failure and returns a short text summary on success.
+#>
+
+function Invoke-WinWardenNative {
+    <# Runs a native command, logs its output, throws on a non-zero exit code (unless allowed). #>
+    param([Parameter(Mandatory)][string]$FilePath, [string[]]$Arguments = @(), [int[]]$AllowedExitCodes = @(0))
+    Write-WinWardenLog -Component 'Repair' -Message "> $FilePath $($Arguments -join ' ')"
+    $out = & $FilePath @Arguments 2>&1 | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() }
+    $code = $LASTEXITCODE
+    foreach ($l in @($out | Select-Object -Last 15)) { Write-WinWardenLog -Component 'Repair' -Level DEBUG -Message ($l -replace "`0", '') }
+    if ($code -notin $AllowedExitCodes) { throw "$FilePath exited with code $code" }
+    return (@($out) -join "`n") -replace "`0", ''
+}
+
+#region Apps ------------------------------------------------------------------------------------
+function Invoke-WinWardenRepair_RemoveOneDrive {
+    param($Item)
+    Get-Process OneDrive -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    $uninst = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OneDriveSetup.exe' -ErrorAction SilentlyContinue).UninstallString
+    if ($uninst -and $uninst -match '^"?([^"]+\.exe)"?\s*(.*)$') {
+        Invoke-WinWardenNative -FilePath $Matches[1] -Arguments ($Matches[2] -split '\s+' | Where-Object { $_ }) | Out-Null
+    } else {
+        $setup = @("$env:SystemRoot\System32\OneDriveSetup.exe", "$env:SystemRoot\SysWOW64\OneDriveSetup.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $setup) { throw 'OneDrive is not installed (no uninstaller found).' }
+        Invoke-WinWardenNative -FilePath $setup -Arguments '/uninstall' | Out-Null
+    }
+    # Stop the installer from running for new users.
+    try {
+        $root = Mount-WinWardenHive -Name 'Default' -DatFile (Join-Path $env:SystemDrive 'Users\Default\NTUSER.DAT')
+        Remove-ItemProperty -LiteralPath "Registry::$root\Software\Microsoft\Windows\CurrentVersion\Run" -Name 'OneDriveSetup' -ErrorAction SilentlyContinue
+    } finally { Dismount-WinWardenHives }
+    return 'OneDrive uninstalled. Your OneDrive folder and its local files were kept.'
+}
+
+function Invoke-WinWardenRepair_RemoveEdge {
+    param($Item)
+    $setup = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\*\Installer\setup.exe" -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | Select-Object -First 1
+    if (-not $setup) { throw 'Microsoft Edge (browser) is not installed.' }
+    # Edge only allows a system-level uninstall when this policy is set, and checks for the legacy
+    # Edge stub; a temporary empty stub unlocks the official uninstaller (same approach as WinUtil).
+    New-Item 'HKLM:\SOFTWARE\Microsoft\EdgeUpdateDev' -Force -ErrorAction SilentlyContinue | Out-Null
+    Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\EdgeUpdateDev' -Name AllowUninstall -Value 1 -Type DWord
+    $stubDir = Join-Path $env:SystemRoot 'SystemApps\Microsoft.MicrosoftEdge_8wekyb3d8bbwe'
+    $stub = Join-Path $stubDir 'MicrosoftEdge.exe'
+    $createdStub = $false
+    if (-not (Test-Path $stub)) { New-Item -ItemType Directory -Path $stubDir -Force | Out-Null; New-Item -ItemType File -Path $stub -Force | Out-Null; $createdStub = $true }
+    try {
+        Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Invoke-WinWardenNative -FilePath $setup.FullName -Arguments '--uninstall', '--system-level', '--force-uninstall', '--delete-profile' -AllowedExitCodes 0, 19 | Out-Null
+    } finally {
+        if ($createdStub) { Remove-Item $stub -Force -ErrorAction SilentlyContinue }
+    }
+    # Ask Edge Update not to reinstall the browser.
+    New-Item 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate' -Force -ErrorAction SilentlyContinue | Out-Null
+    Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate' -Name DoNotUpdateToEdgeWithChromium -Value 1 -Type DWord
+    if (Test-Path "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") { throw 'The Edge uninstaller ran but msedge.exe is still present.' }
+    return 'Microsoft Edge removed. WebView2 runtime kept.'
+}
+
+function Invoke-WinWardenRepair_WingetUpgradeAll {
+    param($Item)
+    if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) { throw 'winget is not available. Install "App Installer" from the Microsoft Store.' }
+    return (Invoke-WinWardenNative -FilePath 'winget.exe' -Arguments 'upgrade', '--all', '--silent', '--accept-source-agreements', '--accept-package-agreements', '--disable-interactivity' -AllowedExitCodes 0, -1978335189)
+}
+#endregion
+
+#region Maintenance -----------------------------------------------------------------------------
+function Invoke-WinWardenRepair_CleanTemp {
+    param($Item)
+    $limit = (Get-Date).AddDays(-1); $freed = 0L; $count = 0
+    foreach ($dir in @($env:TEMP, (Join-Path $env:SystemRoot 'Temp')) | Select-Object -Unique) {
+        foreach ($f in Get-ChildItem -LiteralPath $dir -Recurse -Force -File -ErrorAction SilentlyContinue) {
+            if ($f.LastWriteTime -ge $limit) { continue }
+            $len = $f.Length
+            try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $freed += $len; $count++ } catch { }
+        }
+        Get-ChildItem -LiteralPath $dir -Recurse -Force -Directory -ErrorAction SilentlyContinue | Sort-Object FullName -Descending |
+            Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue) } | Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+    return "Removed $count file(s), freed $([math]::Round($freed / 1MB, 1)) MB."
+}
+
+function Invoke-WinWardenRepair_DiskCleanup {
+    param($Item)
+    $drive = $env:SystemDrive.TrimEnd(':')
+    $p = Start-Process -FilePath 'cleanmgr.exe' -ArgumentList "/d $drive /VERYLOWDISK" -PassThru -WindowStyle Hidden
+    $p.WaitForExit(1800000) | Out-Null
+    return 'Disk Cleanup finished.'
+}
+
+function Invoke-WinWardenRepair_ComponentCleanup {
+    param($Item)
+    return (Invoke-WinWardenNative -FilePath 'dism.exe' -Arguments '/Online', '/Cleanup-Image', '/StartComponentCleanup', '/NoRestart')
+}
+
+function Invoke-WinWardenRepair_SystemRepair {
+    param($Item)
+    $a = Invoke-WinWardenNative -FilePath 'dism.exe' -Arguments '/Online', '/Cleanup-Image', '/RestoreHealth', '/NoRestart'
+    # sfc writes UTF-16; exit code 0 = no violations, 1 = repaired; anything else is reported by the caller.
+    $b = Invoke-WinWardenNative -FilePath 'sfc.exe' -Arguments '/scannow' -AllowedExitCodes 0, 1
+    return "$a`n$b"
+}
+
+function Invoke-WinWardenRepair_ResetWindowsUpdate {
+    param($Item)
+    $services = 'wuauserv', 'bits', 'cryptsvc', 'msiserver', 'UsoSvc'
+    foreach ($s in $services) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue }
+    $stamp = (Get-Date).ToString('yyyyMMddHHmmss')
+    foreach ($p in @("$env:SystemRoot\SoftwareDistribution", "$env:SystemRoot\System32\catroot2")) {
+        if (Test-Path $p) { Rename-Item -LiteralPath $p -NewName ((Split-Path $p -Leaf) + ".bak-$stamp") -ErrorAction Stop }
+    }
+    foreach ($s in $services) { Start-Service -Name $s -ErrorAction SilentlyContinue }
+    return "Update caches renamed with suffix .bak-$stamp (delete them later to free space)."
+}
+
+function Invoke-WinWardenRepair_CreateRestorePoint {
+    param($Item)
+    if (-not (New-WinWardenRestorePoint -Description 'WinWarden manual restore point')) { throw 'Restore point could not be created (see log).' }
+    return 'Restore point created.'
+}
+#endregion
+
+#region Network repairs -------------------------------------------------------------------------
+function Invoke-WinWardenRepair_FlushDns {
+    param($Item)
+    Clear-DnsClientCache
+    Invoke-WinWardenNative -FilePath 'ipconfig.exe' -Arguments '/release' -AllowedExitCodes 0, 1 | Out-Null
+    Invoke-WinWardenNative -FilePath 'ipconfig.exe' -Arguments '/renew' -AllowedExitCodes 0, 1 | Out-Null
+    return 'DNS cache cleared and DHCP leases renewed.'
+}
+
+function Invoke-WinWardenRepair_ClearNetCaches {
+    param($Item)
+    Invoke-WinWardenNative -FilePath 'netsh.exe' -Arguments 'interface', 'ip', 'delete', 'arpcache' | Out-Null
+    Invoke-WinWardenNative -FilePath 'nbtstat.exe' -Arguments '-R' -AllowedExitCodes 0, 1 | Out-Null
+    return 'ARP and NetBIOS caches cleared.'
+}
+
+function Invoke-WinWardenRepair_RestartAdapters {
+    param($Item)
+    $up = @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' })
+    if (-not $up) { throw 'No connected physical adapter.' }
+    $up | Restart-NetAdapter -Confirm:$false
+    return "Restarted: $(($up.Name) -join ', ')"
+}
+
+function Invoke-WinWardenRepair_RestartNetServices {
+    param($Item)
+    foreach ($s in 'Dhcp', 'NlaSvc', 'WlanSvc') {
+        if (Get-Service -Name $s -ErrorAction SilentlyContinue) { Restart-Service -Name $s -Force -ErrorAction SilentlyContinue }
+    }
+    return 'Network services restarted.'
+}
+
+function Invoke-WinWardenRepair_ResetProxy {
+    param($Item)
+    $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+    Set-ItemProperty -Path $k -Name ProxyEnable -Value 0 -Type DWord
+    Remove-ItemProperty -Path $k -Name ProxyServer, AutoConfigURL -ErrorAction SilentlyContinue
+    Invoke-WinWardenNative -FilePath 'netsh.exe' -Arguments 'winhttp', 'reset', 'proxy' | Out-Null
+    return 'User and system proxy reset to direct connection.'
+}
+
+function Invoke-WinWardenRepair_FixNcsi {
+    param($Item)
+    $k = 'HKLM:\SYSTEM\CurrentControlSet\Services\NlaSvc\Parameters\Internet'
+    $vals = @{
+        EnableActiveProbing = 1; ActiveWebProbeHost = 'www.msftconnecttest.com'; ActiveWebProbePath = 'connecttest.txt'
+        ActiveWebProbeContent = 'Microsoft Connect Test'; ActiveDnsProbeHost = 'dns.msftncsi.com'; ActiveDnsProbeContent = '131.107.255.255'
+        ActiveWebProbeHostV6 = 'ipv6.msftconnecttest.com'; ActiveDnsProbeHostV6 = 'dns.msftncsi.com'; ActiveDnsProbeContentV6 = 'fd3e:4f5a:5b81::1'
+    }
+    foreach ($n in $vals.Keys) {
+        $type = if ($vals[$n] -is [int]) { 'DWord' } else { 'String' }
+        Set-ItemProperty -Path $k -Name $n -Value $vals[$n] -Type $type
+    }
+    Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\NetworkConnectivityStatusIndicator' -Name NoActiveProbe -ErrorAction SilentlyContinue
+    Restart-Service NlaSvc -Force -ErrorAction SilentlyContinue
+    return 'Connectivity check settings restored.'
+}
+
+function Invoke-WinWardenRepair_FixDiscovery {
+    param($Item)
+    foreach ($s in 'FDResPub', 'fdPHost', 'SSDPSRV', 'upnphost') {
+        if (Get-Service $s -ErrorAction SilentlyContinue) {
+            Set-Service -Name $s -StartupType $(if ($s -eq 'FDResPub') { 'Automatic' } else { 'Manual' }) -ErrorAction SilentlyContinue
+            Start-Service -Name $s -ErrorAction SilentlyContinue
+        }
+    }
+    # '@FirewallAPI.dll,-32752' is the language-independent id of the "Network Discovery" rule group.
+    Get-NetFirewallRule -Group '@FirewallAPI.dll,-32752' -ErrorAction SilentlyContinue | Where-Object { $_.Profile -match 'Private' } | Enable-NetFirewallRule
+    return 'Network discovery enabled for private networks.'
+}
+
+function Invoke-WinWardenRepair_TimeSync {
+    param($Item)
+    Set-Service w32time -StartupType Manual -ErrorAction SilentlyContinue
+    Start-Service w32time -ErrorAction SilentlyContinue
+    Invoke-WinWardenNative -FilePath 'w32tm.exe' -Arguments '/config', '/manualpeerlist:pool.ntp.org,0x8 time.windows.com,0x8', '/syncfromflags:manual', '/update' | Out-Null
+    Restart-Service w32time -Force
+    return (Invoke-WinWardenNative -FilePath 'w32tm.exe' -Arguments '/resync', '/force' -AllowedExitCodes 0, 1)
+}
+
+function Invoke-WinWardenRepair_DnsAutomatic {
+    param($Item)
+    $up = @(Get-WinWardenDnsAdapters)
+    foreach ($a in $up) { Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ResetServerAddresses }
+    Clear-DnsClientCache
+    return "DNS reset to automatic on: $(($up.Name) -join ', ')"
+}
+
+function Invoke-WinWardenRepair_WinsockReset { param($Item) Invoke-WinWardenNative -FilePath 'netsh.exe' -Arguments 'winsock', 'reset' }
+
+function Invoke-WinWardenRepair_TcpIpReset {
+    param($Item)
+    $a = Invoke-WinWardenNative -FilePath 'netsh.exe' -Arguments 'int', 'ip', 'reset' -AllowedExitCodes 0, 1
+    $b = Invoke-WinWardenNative -FilePath 'netsh.exe' -Arguments 'int', 'ipv6', 'reset' -AllowedExitCodes 0, 1
+    return "$a`n$b"
+}
+
+function Invoke-WinWardenRepair_FirewallReset { param($Item) Invoke-WinWardenNative -FilePath 'netsh.exe' -Arguments 'advfirewall', 'reset' }
+
+function Invoke-WinWardenRepair_RemoveGhostAdapters {
+    param($Item)
+    $ghosts = @(Get-PnpDevice -Class Net -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Unknown' })
+    foreach ($g in $ghosts) {
+        Invoke-WinWardenNative -FilePath 'pnputil.exe' -Arguments '/remove-device', $g.InstanceId -AllowedExitCodes 0, 3010 | Out-Null
+        Write-WinWardenLog -Component 'Repair' -Message "Removed ghost adapter: $($g.FriendlyName)"
+    }
+    return "Removed $($ghosts.Count) ghost adapter(s)."
+}
+
+function Invoke-WinWardenRepair_RestoreNetworkBackup {
+    param($Item)
+    $dir = Get-ChildItem (Get-WinWardenDataPath -Child Backups) -Directory -Filter 'Network-*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+    if (-not $dir) { throw 'No network backup found.' }
+    $cfg = Read-WinWardenJson -Path (Join-Path $dir.FullName 'network.json')
+    foreach ($a in @($cfg.Adapters)) {
+        $now = Get-NetAdapter -Physical | Where-Object { $_.InterfaceGuid -eq $a.Guid -or $_.MacAddress -eq $a.Mac } | Select-Object -First 1
+        if (-not $now) { Write-WinWardenLog -Component 'Repair' -Level WARN -Message "Adapter '$($a.Name)' not present - skipped."; continue }
+        if ($a.Dhcp -eq 'Disabled' -and @($a.StaticIPv4).Count) {
+            Set-NetIPInterface -InterfaceIndex $now.ifIndex -Dhcp Disabled -ErrorAction SilentlyContinue
+            Get-NetIPAddress -InterfaceIndex $now.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
+            $gw = @($a.Gateway) | Select-Object -First 1
+            foreach ($ip in @($a.StaticIPv4)) {
+                $p = @{ InterfaceIndex = $now.ifIndex; IPAddress = $ip.IPAddress; PrefixLength = $ip.PrefixLength; ErrorAction = 'SilentlyContinue' }
+                if ($gw) { $p.DefaultGateway = $gw; $gw = $null }
+                New-NetIPAddress @p | Out-Null
+            }
+        }
+        $dns = @($a.DnsV4) + @($a.DnsV6) | Where-Object { $_ }
+        if ($dns) { Set-DnsClientServerAddress -InterfaceIndex $now.ifIndex -ServerAddresses $dns }
+    }
+    foreach ($x in Get-ChildItem (Join-Path $dir.FullName 'wifi') -Filter *.xml -ErrorAction SilentlyContinue) {
+        & netsh.exe wlan add profile filename="$($x.FullName)" user=all 2>&1 | Out-Null
+    }
+    $fw = Join-Path $dir.FullName 'firewall.wfw'
+    if (Test-Path $fw) { Invoke-WinWardenNative -FilePath 'netsh.exe' -Arguments 'advfirewall', 'import', $fw | Out-Null }
+    return "Restored network settings from $($dir.Name)."
+}
+
+function Invoke-WinWardenRepair_FullNetworkReset { param($Item) Invoke-WinWardenNative -FilePath 'netcfg.exe' -Arguments '-d' }
+#endregion
+
+#region Backup ----------------------------------------------------------------------------------
+function Invoke-WinWardenRepair_DriverBackup {
+    param($Item)
+    $dest = Join-Path (Get-WinWardenDataPath -Child Backups) ('Drivers-' + (Get-Date).ToString('yyyyMMdd-HHmmss'))
+    New-Item -ItemType Directory -Path $dest -Force | Out-Null
+    $d = @(Export-WindowsDriver -Online -Destination $dest -ErrorAction Stop)
+    return "Exported $($d.Count) driver(s) to $dest"
+}
+
+function Invoke-WinWardenRepair_ExportAssociations {
+    param($Item)
+    $file = Join-Path (Get-WinWardenDataPath -Child Backups) ('AppAssociations-' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.xml')
+    Invoke-WinWardenNative -FilePath 'dism.exe' -Arguments '/Online', "/Export-DefaultAppAssociations:$file" | Out-Null
+    return "Saved to $file"
+}
+#endregion

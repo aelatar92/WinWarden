@@ -1,0 +1,26 @@
+{
+  "Category": "Apps",
+  "Title": "Apps",
+  "Icon": "",
+  "Order": 35,
+  "Groups": ["Microsoft apps", "Software"],
+  "Items": [
+    {
+      "Id": "Apps.RemoveOneDrive", "Kind": "Repair", "Risk": "Moderate", "Group": "Microsoft apps", "Handler": "RemoveOneDrive",
+      "Title": "Uninstall OneDrive",
+      "Description": "Uninstalls OneDrive for this user and stops it from being installed for new users. Files already in your OneDrive folder are kept on disk.",
+      "Warnings": ["Files that exist only in the cloud (not downloaded) will no longer be available on this PC - make sure they are synced first.", "Reinstall from microsoft.com/onedrive if needed."]
+    },
+    {
+      "Id": "Apps.RemoveEdge", "Kind": "Repair", "Risk": "Advanced", "Group": "Microsoft apps", "Handler": "RemoveEdge",
+      "Title": "Uninstall Microsoft Edge (browser only)",
+      "Description": "Runs Edge's own system-level uninstaller. The Edge WebView2 runtime, which many apps depend on, is kept.",
+      "Warnings": ["Windows features that open Edge directly (widgets, help links) may stop working.", "Edge can come back with Windows feature updates.", "Install another browser BEFORE removing Edge."]
+    },
+    {
+      "Id": "Apps.WingetUpgradeAll", "Kind": "Repair", "Risk": "Safe", "Group": "Software", "Handler": "WingetUpgradeAll",
+      "Title": "Upgrade all installed programs (winget)",
+      "Description": "Updates every program winget can manage to its latest version, silently."
+    }
+  ]
+}
