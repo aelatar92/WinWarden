@@ -332,7 +332,6 @@ function Start-WinWardenFleetRun {
 
 #region Updates --------------------------------------------------------------------------------
 function Start-WinWardenUpdateCheck {
-    param([switch]$Quiet)
     $script:G.C.UpdateStatus.Text = 'checking...'
     Start-WinWardenJob -Title 'Checking for updates' -Quiet -Arguments @{} -Work { Test-WinWardenUpdate } -OnDone {
         param($r, $err)

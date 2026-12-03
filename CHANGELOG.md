@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.1.2 - verified in Windows Sandbox
+
+Every catalog tweak was applied, detected and undone one by one in Windows Sandbox (Windows 11 26100, Windows
+PowerShell 5.1), with the state of each action compared before and after; the fixes below come from that run, from
+PSScriptAnalyzer and from the items left open by the 1.1.1 review.
+
+Final Sandbox run: 121 of 132 tweaks passed (applied, detected as applied, undone, state identical to before). Not
+covered there: 7 optional-feature items (DISM does not work in the Sandbox), the 2 Set-MpPreference Defender items
+(Defender does not run there) and 2 Wi-Fi items (no Wi-Fi adapter). The suite passed as administrator (78 tests),
+and the built script applied the Balanced profile (48 items, 0 failed) and `-UndoAll` brought every item back to its
+previous status.
+
+### Fixes
+- **PowerShell 7: changes were blocked.** The catalog hash depended on the culture sort order of the .NET runtime
+  (`10-privacy.json` and `100-network.json` sort differently on Windows PowerShell 5.1 and PowerShell 7), so a build
+  made with one failed Preflight's integrity check, which blocks every change, when run with the other. Resources are
+  now listed and embedded in ordinal order; a test computes the hash of the built file on both editions.
+- **Undo of services is exact.** `sc.exe` clears `DelayedAutostart`; services that ship with `DelayedAutostart=1`
+  while Manual or Disabled (DiagTrack, WSearch) came back with 0. The captured value is now written back.
+- **Undo of *Disable hibernation*** no longer fails on PCs where hibernation cannot be switched on again (virtual
+  machines): the previous `HibernateEnabled` value is captured and written back, with a warning.
+- **Defender settings** (*network protection*, *PUA*) are skipped with a clear reason when Microsoft Defender is not
+  the active antivirus, instead of failing with error `0x800106ba`. *Set the current Wi-Fi as metered* is only offered
+  on PCs with a Wi-Fi adapter.
+- A damaged `settings.json` that cannot be moved aside is reported as such (the log said it was saved when it was not).
+- The firewall status page no longer reads every firewall rule for nothing; *Install apps* logs the end of winget's
+  output when an install fails; failures to unload user hives or to save the score history are logged.
+
+### Open items from the 1.1.1 review
+- **Lockdown** preview lists the VPN software (adapters and services) and the running chat/meeting apps (Teams, Zoom,
+  Slack, Discord...) it would cut off, as warnings to acknowledge. Nothing is allowed automatically.
+- **Network backups:** `-Repair Net.RestoreBackup -Backup <name>` restores a chosen backup (the list is shown first;
+  the newest is still the default, and the GUI says which one it restores). Names are matched exactly, never as paths.
+- **Wi-Fi profiles** are restored with the scope they had (all users or one user) instead of always for all users.
+  Backups now record it; older backups are restored as before.
+
+### Tests and tooling
+- `tests/Sandbox/`: runs the suite as administrator, every tweak (apply, detect, undo, state comparison), a CLI
+  end-to-end run of the built script and a data-folder permission check inside Windows Sandbox. The script refuses to
+  run outside the Sandbox.
+- PSScriptAnalyzer: `PSScriptAnalyzerSettings.psd1` documents the excluded rules; CI now fails on any other finding
+  (the two errors, hard-coded host names in the connectivity test, and the real warnings were fixed). The 1.1.1 CI
+  analyzer job had been failing quietly because it was marked "continue on error".
+- CI runs the full suite on PowerShell 7 too, and uses `actions/checkout@v5`.
+- 4 new tests (77 in total).
+
 ## 1.1.1 - security and correctness fixes
 
 From a full code review of 1.1.0. Upgrade recommended.

@@ -72,6 +72,12 @@ Test-Case 'Balanced profile contains only Safe items' {
     $risky = @(Get-WinWardenItem -Id (Resolve-WinWardenProfile -Name Balanced) | Where-Object { $_.Risk -ne 'Safe' })
     Assert-True ($risky.Count -eq 0) "non-safe items: $(($risky.Id) -join ', ')"
 }
+Test-Case 'catalog resources are listed in ordinal order (same hash on PowerShell 5.1 and 7)' {
+    $l = @(Get-WinWardenResourceList -Prefix 'Catalog/tweaks/')
+    [string[]]$o = $l.Clone(); [Array]::Sort($o, [StringComparer]::Ordinal)
+    Assert-Equal ($o -join '|') ($l -join '|') 'resource order'
+    Assert-True ([array]::IndexOf($l, 'Catalog/tweaks/10-privacy.json') -lt [array]::IndexOf($l, 'Catalog/tweaks/100-network.json')) '10- before 100-'
+}
 Test-Case 'invalid catalog item is rejected' {
     $errs = Test-WinWardenCatalogItem -Item ([pscustomobject]@{ Id = 'X'; Title = 'x'; Description = 'x'; Kind = 'Tweak'; Risk = 'Wild'; Actions = @() }) -Source 'test'
     Assert-True ($errs.Count -ge 2) 'expected Risk and Actions errors'
@@ -220,8 +226,8 @@ Test-Case 'drift detection finds a reverted tweak' {
 }
 Test-Case 'undo-all restores the state from before the first session' {
     New-ItemProperty $testKey -Name A -PropertyType DWord -Value 9 -Force | Out-Null
-    $s1 = Invoke-WinWardenApply -Id 'Test.Item' -NoRestorePoint
-    $s2 = Invoke-WinWardenAdhoc -Id 'Custom.Test2' -Title 'second' -Actions @([pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'A'; Value = 77 })
+    $null = Invoke-WinWardenApply -Id 'Test.Item' -NoRestorePoint
+    $null = Invoke-WinWardenAdhoc -Id 'Custom.Test2' -Title 'second' -Actions @([pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'A'; Value = 77 })
     Assert-Equal 77 ((Get-ItemProperty $testKey).A) 'after both sessions'
     $res = @(Undo-WinWardenAll)
     Assert-True ($res.Count -ge 2) "expected 2+ undone sessions, got $($res.Count)"
@@ -426,7 +432,7 @@ Test-Case 'undoing an older session that newer ones touched needs -Force' {
     Assert-Equal 1 ((Get-ItemProperty $testKey).K) 'undo all (newest first) did not restore the original'
 }
 Test-Case 'failed items are not counted as active (drift / re-apply)' {
-    $r = Invoke-WinWardenApply -Id 'Test.ExecFail' -NoRestorePoint
+    $null = Invoke-WinWardenApply -Id 'Test.ExecFail' -NoRestorePoint
     Assert-True ('Test.ExecFail' -notin @(Get-WinWardenActiveItems)) 'failed item reported active'
 }
 Test-Case 'session ids cannot point outside the sessions folder' {
@@ -552,6 +558,34 @@ Test-Case 'test data folder is used and not locked down' {
 }
 Test-Case 'a folder that inherits permissions is not considered locked' { Assert-True (-not (Test-WinWardenFolderLocked -Path $env:WinWarden_DATA)) 'temp folder reported locked' }
 
+Write-Host "`n1.1.2" -ForegroundColor Cyan
+Test-Case 'Lockdown preview lists detected VPN/chat apps without changing the catalog item' {
+    $orig = @($cat.ById['Net.OutboundLockdown'].Warnings).Count
+    function Get-WinWardenLockdownImpact { 'TEST: VPN found' }
+    try {
+        $plan = New-WinWardenPlan -Id 'Net.OutboundLockdown'
+        $risky = @($plan.Risky | Where-Object Id -eq 'Net.OutboundLockdown')[0]
+        Assert-True (@($risky.Warnings) -contains 'TEST: VPN found') 'detected app not in the warnings to acknowledge'
+        Assert-Equal $orig @($cat.ById['Net.OutboundLockdown'].Warnings).Count 'catalog item was modified'
+    } finally { Remove-Item Function:\Get-WinWardenLockdownImpact }
+    $null = @(Get-WinWardenLockdownImpact)   # the real detection runs without error
+}
+Test-Case 'network backups: listed newest first, chosen by exact name only' {
+    $root = Get-WinWardenDataPath -Child Backups
+    foreach ($n in 'Network-20260101-100000', 'Network-20261203-090000', 'Network-bad') {
+        $d = Join-Path $root $n; New-Item -ItemType Directory $d -Force | Out-Null
+        Save-WinWardenJson -InputObject @{ Created = 'x'; Adapters = @(); AllUserWifiProfiles = @('Home') } -Path (Join-Path $d 'network.json')
+    }
+    $l = @(Get-WinWardenNetworkBackups)
+    Assert-Equal 'Network-20261203-090000|Network-20260101-100000' (($l.Name) -join '|') 'list'
+    foreach ($bad in 'Network-19990101-000000', '..\..\Windows', 'Network-bad') {
+        $threw = $false
+        try { Invoke-WinWardenRepair_RestoreNetworkBackup -Item $null -Options @{ Backup = $bad } } catch { $threw = $_.Exception.Message -match 'not found' }
+        Assert-True $threw "backup '$bad' accepted"
+    }
+    $null = @(Get-WinWardenAllUserWifiProfileNames)
+}
+
 if (-not $SkipBuild) {
     Write-Host "`nBuild" -ForegroundColor Cyan
     $dist = Join-Path $env:WinWarden_DATA 'dist'
@@ -574,6 +608,28 @@ if (-not $SkipBuild) {
         $m = [regex]::Match([IO.File]::ReadAllText((Join-Path $dist 'WinWarden.ps1')), "CatalogHashExpected = '([0-9A-F]{64})'")
         Assert-True $m.Success 'hash not stamped'
         Assert-Equal (Get-WinWardenCatalogHash) $m.Groups[1].Value 'catalog hash'
+    }
+    Test-Case 'built script: embedded catalog hash is the same on Windows PowerShell 5.1 and PowerShell 7' {
+        # Regression test for 1.1.2: the hash depended on the culture sort order of the runtime, so a build made with
+        # one edition failed Preflight's integrity check (blocking every change) when run with the other.
+        $built = Join-Path $dist 'WinWarden.ps1'
+        $stamp = [regex]::Match([IO.File]::ReadAllText($built), "CatalogHashExpected = '([0-9A-F]{64})'").Groups[1].Value
+        $probe = Join-Path $env:WinWarden_DATA 'hash-probe.ps1'
+        Set-Content -LiteralPath $probe -Encoding UTF8 -Value @(
+            'param($Built, $Src)'
+            '$script:WinWardenEmbedded = @{}'
+            'foreach ($m in [regex]::Matches([IO.File]::ReadAllText($Built), "(?m)^\s+''(Catalog/[^'']+)'' = ''([^'']+)''")) { $script:WinWardenEmbedded[$m.Groups[1].Value] = $m.Groups[2].Value }'
+            '$script:WinWardenRoot = $Src'
+            '. (Join-Path $Src ''Core\Common.ps1''); . (Join-Path $Src ''Core\Catalog.ps1'')'
+            'Get-WinWardenCatalogHash'
+        )
+        $hosts = @("$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe")
+        $pwsh = Get-Command pwsh.exe -ErrorAction SilentlyContinue
+        if ($pwsh) { $hosts += $pwsh.Source } else { Write-Host '        (pwsh.exe not found: only Windows PowerShell 5.1 checked)' -ForegroundColor DarkGray }
+        foreach ($h in $hosts) {
+            $got = (& $h -NoProfile -ExecutionPolicy Bypass -File $probe -Built $built -Src $src 2>&1 | Select-Object -Last 1)
+            Assert-Equal $stamp "$got" "catalog hash under $(Split-Path -Leaf $h)"
+        }
     }
 }
 

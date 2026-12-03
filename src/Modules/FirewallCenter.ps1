@@ -10,7 +10,6 @@
 $script:WinWardenLockdownGroup = 'WinWarden Lockdown'
 
 function Get-WinWardenFirewallStatus {
-    $rules = @(Get-NetFirewallRule -ErrorAction SilentlyContinue)
     foreach ($p in Get-NetFirewallProfile -ErrorAction SilentlyContinue) {
         [pscustomobject]@{
             Profile = $p.Name; Enabled = [bool]$p.Enabled
@@ -156,6 +155,29 @@ function New-WinWardenLockdownRule {
     elseif (Test-Path -LiteralPath $Program -PathType Container) { return }
     else { $p.Program = $Program }
     New-NetFirewallRule @p | Out-Null
+}
+
+# VPN clients and chat/meeting apps that Lockdown cuts off unless they are on the allow list. Detection only
+# feeds the preview warnings; nothing is allowed automatically.
+$script:WinWardenLockdownVpn = 'VPN|TAP-Windows|WireGuard|Wintun|OpenVPN|NordLynx|Tailscale|ZeroTier|AnyConnect|GlobalProtect|PANGP|Fortinet|FortiClient|Juniper|Pulse Secure|SonicWall|Check Point|ProtonVPN|ExpressVPN|Mullvad|Surfshark'
+$script:WinWardenLockdownApps = [ordered]@{ 'ms-teams' = 'Microsoft Teams'; 'Teams' = 'Microsoft Teams (classic)'; 'Zoom' = 'Zoom'; 'slack' = 'Slack'; 'Discord' = 'Discord'
+    'Skype' = 'Skype'; 'WhatsApp' = 'WhatsApp'; 'Telegram' = 'Telegram'; 'Signal' = 'Signal'; 'webexmta' = 'Webex'; 'CiscoCollabHost' = 'Webex'; 'OUTLOOK' = 'Outlook'; 'olk' = 'Outlook (new)' }
+
+function Get-WinWardenLockdownImpact {
+    <# Extra preview warnings for Net.OutboundLockdown: VPN software and running chat/meeting apps that would go offline. #>
+    $allowed = @(Get-WinWardenLockdownAllowList | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension([string]$_) })
+    $vpn = @()
+    $vpn += @(Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match $script:WinWardenLockdownVpn -or $_.Name -match $script:WinWardenLockdownVpn } |
+        ForEach-Object { "$($_.Name) (adapter: $($_.InterfaceDescription))" })
+    $vpn += @(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match $script:WinWardenLockdownVpn -and $_.Name -notin 'RasMan', 'IKEEXT', 'SstpSvc', 'RemoteAccess', 'RasAuto' } |
+        ForEach-Object { "$($_.DisplayName) (service)" })
+    $apps = @(foreach ($p in Get-Process -ErrorAction SilentlyContinue) {
+        if ($script:WinWardenLockdownApps.Contains($p.ProcessName) -and $p.ProcessName -notin $allowed) { $script:WinWardenLockdownApps[$p.ProcessName] }
+    }) | Select-Object -Unique
+    $w = @()
+    if ($vpn) { $w += "VPN software found on this PC would lose its connection: $((@($vpn) | Select-Object -Unique -First 6) -join '; '). Add its program in Firewall center > Lockdown allow list before applying." }
+    if ($apps) { $w += "Running apps that would go offline: $($apps -join ', '). Add them to the Lockdown allow list if you need them." }
+    return $w
 }
 
 function Enable-WinWardenLockdown {

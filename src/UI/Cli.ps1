@@ -36,6 +36,7 @@ USAGE
   WinWarden.cmd -Benchmark [-Label Before] | -BenchmarkCompare id1,id2
   WinWarden.cmd -AllowApp <exe>                  Allow a program (also in Lockdown mode)
   WinWarden.cmd -Repair Net.FlushDns             Run a repair
+  WinWarden.cmd -Repair Net.RestoreBackup [-Backup Network-20261203-101500]  Restore a network backup (newest by default)
   WinWarden.cmd -Tool Net.Connectivity [-Out r.html]  Run a diagnostic tool
   WinWarden.cmd -BlockApp C:\path\app.exe | -UnblockApp app.exe
 
@@ -323,12 +324,19 @@ function Invoke-WinWardenCli {
 
     if ($P.Repair) {
         $it = (Get-WinWardenItem -Id $P.Repair)[0]
+        $opts = $null
+        if ($it.Handler -eq 'RestoreNetworkBackup') {
+            $bks = @(Get-WinWardenNetworkBackups)
+            if ($bks.Count) { Write-WinWardenTable -Rows $bks -Property Name, Created, Adapters, WifiProfiles }
+            if ($P.Backup) { $opts = @{ Backup = $P.Backup } }
+            elseif ($bks.Count) { Write-Host "Restoring the newest backup ($($bks[0].Name)). Choose another one with -Backup <name>." -ForegroundColor Cyan }
+        }
         if (-not $P.Silent) {
             Write-Host "$($it.Title) [$($it.Risk)]`n  $($it.Description)"
             foreach ($w in @($it.Warnings)) { Write-Host "  - $w" -ForegroundColor Yellow }
             $a = Read-Host 'Run now? (y/n)'; if ($a -notmatch '^[Yy]') { return 2 }
         } elseif ($it.Risk -ne 'Safe' -and -not $P.AcceptRisk) { Write-Host 'This repair needs -AcceptRisk in silent mode.' -ForegroundColor Red; return 2 }
-        $r = Invoke-WinWardenRepair -Id $P.Repair
+        $r = Invoke-WinWardenRepair -Id $P.Repair -Options $opts
         if ($r.Output) { Write-Host $r.Output }
         if ($r.Status -ne 'Completed') { return 1 }
         if ($r.NeedsReboot) { return 3 }

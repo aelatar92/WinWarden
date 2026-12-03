@@ -20,8 +20,9 @@ function Initialize-WinWardenLog {
 
 function Send-WinWardenEvent {
     <# Pushes an event object to the GUI queue when running under the GUI. #>
-    param([Parameter(Mandatory)][hashtable]$Event)
-    if ($global:WinWardenSync -and $global:WinWardenSync.Queue) { $global:WinWardenSync.Queue.Enqueue([pscustomobject]$Event) }
+    # The parameter is not called $Event: that is an automatic variable in PowerShell event handlers.
+    param([Parameter(Mandatory)][Alias('Event')][hashtable]$Data)
+    if ($global:WinWardenSync -and $global:WinWardenSync.Queue) { $global:WinWardenSync.Queue.Enqueue([pscustomobject]$Data) }
 }
 
 function Write-WinWardenLog {
@@ -55,7 +56,7 @@ function Write-WinWardenLog {
         $color = switch ($Level) { 'OK' { 'Green' } 'WARN' { 'Yellow' } 'ERROR' { 'Red' } default { 'Gray' } }
         Write-Host ("[{0}] {1,-5} {2}" -f (Get-Date).ToString('HH:mm:ss'), $Level, $Message) -ForegroundColor $color
     }
-    Send-WinWardenEvent -Event @{ Type = 'Log'; Level = $Level; Component = $Component; Message = $Message; Time = (Get-Date).ToString('HH:mm:ss') }
+    Send-WinWardenEvent -Data @{ Type = 'Log'; Level = $Level; Component = $Component; Message = $Message; Time = (Get-Date).ToString('HH:mm:ss') }
 }
 
 function Get-WinWardenLogTail {

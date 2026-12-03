@@ -20,7 +20,11 @@ New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 
 # 1) Resources
 $embedded = [ordered]@{}
-foreach ($f in Get-ChildItem -Path (Join-Path $src 'Catalog'), (Join-Path $src 'UI'), (Join-Path $src 'Core') -Recurse -File -Include *.json, *.xaml, *.cs | Sort-Object FullName) {
+# Ordinal order, so the output is byte-identical whether it is built with Windows PowerShell 5.1 or PowerShell 7.
+$resFiles = @(Get-ChildItem -Path (Join-Path $src 'Catalog'), (Join-Path $src 'UI'), (Join-Path $src 'Core') -Recurse -File -Include *.json, *.xaml, *.cs)
+[string[]]$resKeys = @($resFiles | ForEach-Object { $_.FullName })
+[Array]::Sort([Array]$resKeys, [Array]$resFiles, [Collections.IComparer][StringComparer]::Ordinal)
+foreach ($f in $resFiles) {
     $rel = $f.FullName.Substring($src.Length + 1) -replace '\\', '/'
     # Normalise line endings so the catalog hash is identical on every machine.
     $text = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8) -replace "`r`n", "`n"

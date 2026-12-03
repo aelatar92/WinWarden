@@ -88,7 +88,7 @@
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\PolicyManager\\default\\WiFi\\AllowAutoConnectToWiFiSenseHotspots", "Name": "value", "Value": 0, "Default": { "Value": 1 } },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\PolicyManager\\default\\WiFi\\AllowWiFiHotSpotReporting", "Name": "value", "Value": 0, "Default": { "Value": 1 } }
       ] },
-    { "Id": "Net.MeteredWifi", "Kind": "Tweak", "Risk": "Safe", "Group": "Privacy & Security",
+    { "Id": "Net.MeteredWifi", "Kind": "Tweak", "Risk": "Safe", "Group": "Privacy & Security", "Requires": ["WiFi"],
       "Title": "Set the current Wi-Fi as metered",
       "Description": "Marks the Wi-Fi network you are connected to as metered, which limits background downloads, updates and sync on that network.",
       "Actions": [ { "Type": "Exec", "Label": "netsh wlan profile cost=Fixed",
@@ -108,6 +108,7 @@
       "Title": "Lockdown: block all outbound traffic except allowed programs",
       "Description": "Switches Windows Firewall to block every outgoing connection by default. Windows core services, Defender, installed browsers and the programs you add in Firewall center stay allowed.",
       "Warnings": ["Any program not on the allow list (games, updaters, chat apps, Store apps without their own rules) loses internet access until you allow it.", "Some Windows features (Store downloads, Widgets, sync) may stop working.", "Revert restores the outbound setting each network profile had before and removes the lockdown rules."],
+      "WarningsFrom": "Get-WinWardenLockdownImpact",
       "Actions": [ { "Type": "Exec", "Label": "DefaultOutboundAction = Block + allow rules",
         "Apply": "Enable-WinWardenLockdown",
         "Capture": "Get-WinWardenFirewallProfileValues -Property DefaultOutboundAction",

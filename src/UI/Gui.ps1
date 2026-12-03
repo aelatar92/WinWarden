@@ -635,6 +635,13 @@ function Invoke-WinWardenRunItem {
     if ($vm.Kind -eq 'Repair') {
         $text = "$($vm.Title)`n`n$($vm.Description)"
         if ($vm.Warnings) { $text += "`n`n$($vm.Warnings)" }
+        if ($Id -eq 'Net.RestoreBackup') {
+            $bks = @(Get-WinWardenNetworkBackups)
+            if ($bks.Count) {
+                $text += "`n`nThe newest backup will be restored: $($bks[0].Name) ($($bks[0].Adapters) adapter(s), $($bks[0].WifiProfiles) Wi-Fi profile(s))."
+                if ($bks.Count -gt 1) { $text += "`nOlder backups: $((@($bks | Select-Object -Skip 1).Name) -join ', '). To restore one of them: WinWarden.cmd -Repair Net.RestoreBackup -Backup <name>" }
+            } else { $text += "`n`nNo network backup exists yet (one is taken automatically before risky network repairs)." }
+        }
         if ($vm.Risk -ne 'Safe') { $text += "`n`nRisk: $($vm.Risk). I understand the warnings above." }
         $text += "`n`nRun now?"
         if ((Show-WinWardenMessage -Text $text -Icon $(if ($vm.Risk -eq 'Safe') { 'Question' } else { 'Warning' }) -Buttons YesNo) -ne 'Yes') { return }
@@ -1305,7 +1312,7 @@ function Start-WinWardenGui {
             $script:G.Started = $true
             Invoke-WinWardenNavigate -Key 'Dashboard'
             Start-WinWardenAuditJob -WithPreflight
-            if (Get-WinWardenSetting -Name CheckUpdates -Default $false) { Start-WinWardenUpdateCheck -Quiet }
+            if (Get-WinWardenSetting -Name CheckUpdates -Default $false) { Start-WinWardenUpdateCheck }
         })
     [void]$script:G.Win.ShowDialog()
     $timer.Stop()

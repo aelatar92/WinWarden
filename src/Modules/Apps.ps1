@@ -68,7 +68,8 @@ function Install-WinWardenApps {
         $code = $LASTEXITCODE
         # -1978335189 = already installed / no newer version
         $ok = $code -in 0, -1978335189, -1978335135
-        Write-WinWardenLog -Component 'Install' -Level $(if ($ok) { 'OK' } else { 'ERROR' }) -Message "$app -> exit $code"
+        $detail = if ($ok) { '' } else { ': ' + ((@($out) | ForEach-Object { "$_".Trim() } | Where-Object { $_ } | Select-Object -Last 3) -join ' | ') }
+        Write-WinWardenLog -Component 'Install' -Level $(if ($ok) { 'OK' } else { 'ERROR' }) -Message "$app -> exit $code$detail"
         [pscustomobject]@{ Id = $app; Result = $(if ($ok) { 'OK' } else { 'Error' }); ExitCode = $code }
     }
 }

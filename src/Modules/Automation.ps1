@@ -193,6 +193,35 @@ function Get-WinWardenCurrentSsid {
     return $null
 }
 
+function Get-WinWardenAllUserWifiProfileNames {
+    <#
+        Names of the Wi-Fi profiles available to all users. Windows keeps those as XML files under
+        ProgramData\Microsoft\Wlansvc\Profiles\Interfaces (readable by administrators); a profile exported by
+        'netsh wlan export' that is not there belongs to one user only. Read from the files, so it does not depend
+        on the language of netsh's output.
+    #>
+    $root = Join-Path $env:ProgramData 'Microsoft\Wlansvc\Profiles\Interfaces'
+    $names = foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -Filter *.xml -File -ErrorAction SilentlyContinue) {
+        try { $x = [xml](Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8); [string]$x.WLANProfile.name } catch { $null }
+    }
+    return @($names | Where-Object { $_ } | Select-Object -Unique)
+}
+
+function Get-WinWardenNetworkBackups {
+    <# Network backups, newest first: Name (Network-yyyyMMdd-HHmmss), Created, Adapters, WifiProfiles. #>
+    $root = Get-WinWardenDataPath -Child Backups
+    foreach ($d in Get-ChildItem -LiteralPath $root -Directory -Filter 'Network-*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending) {
+        if ($d.Name -notmatch '^Network-\d{8}-\d{6}$') { continue }
+        $cfg = try { Read-WinWardenJson -Path (Join-Path $d.FullName 'network.json') } catch { $null }
+        [pscustomobject]@{
+            Name = $d.Name; Path = $d.FullName
+            Created = $(if ($cfg) { [string]$cfg.Created } else { '' })
+            Adapters = $(if ($cfg) { @($cfg.Adapters).Count } else { 0 })
+            WifiProfiles = @(Get-ChildItem -LiteralPath (Join-Path $d.FullName 'wifi') -Filter *.xml -ErrorAction SilentlyContinue).Count
+        }
+    }
+}
+
 function Backup-WinWardenNetworkConfig {
     <#
         Saves IP/DNS configuration, Wi-Fi profiles (with keys) and firewall policy before risky repairs.
@@ -216,7 +245,7 @@ function Backup-WinWardenNetworkConfig {
             DnsV6 = @(Get-WinWardenStaticDns -InterfaceGuid $a.InterfaceGuid -Family v6)
         }
     }
-    Save-WinWardenJson -InputObject @{ Created = (Get-Date).ToString('o'); Adapters = @($adapters) } -Path (Join-Path $dir 'network.json')
+    Save-WinWardenJson -InputObject @{ Created = (Get-Date).ToString('o'); Adapters = @($adapters); AllUserWifiProfiles = @(Get-WinWardenAllUserWifiProfileNames) } -Path (Join-Path $dir 'network.json')
     $wifi = Join-Path $dir 'wifi'; New-Item -ItemType Directory -Path $wifi -Force | Out-Null
     & netsh.exe wlan export profile key=clear folder="$wifi" 2>&1 | Out-Null
     & netsh.exe advfirewall export (Join-Path $dir 'firewall.wfw') 2>&1 | Out-Null

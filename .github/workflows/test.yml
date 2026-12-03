@@ -14,16 +14,16 @@ jobs:
     name: Windows PowerShell 5.1 (full suite + build)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Run the test suite (builds dist\ and tests the single-file script too)
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-WinWarden.ps1
 
   powershell-7:
-    name: PowerShell 7 (parse + dry run)
+    name: PowerShell 7 (full suite + build + dry run)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Every script parses
         shell: pwsh
         run: |
@@ -34,7 +34,10 @@ jobs:
             if ($e) { $bad++; Write-Host "::error file=$($f.FullName),line=$($e[0].Extent.StartLineNumber)::$($e[0].Message)" }
           }
           if ($bad) { exit 1 }
-      - name: Build and dry-run the Balanced profile
+      - name: Run the test suite on PowerShell 7
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tests/Test-WinWarden.ps1
+      - name: Build with PowerShell 7 and dry-run the Balanced profile
         shell: pwsh
         run: |
           ./build/Build.ps1
@@ -42,15 +45,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   analyze:
-    name: PSScriptAnalyzer (report only)
+    name: PSScriptAnalyzer
     runs-on: windows-latest
-    continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - name: Analyze
+      - uses: actions/checkout@v5
+      - name: Analyze (fails on any finding except reviewed best-effort empty catch blocks)
         shell: pwsh
         run: |
           Install-Module PSScriptAnalyzer -Scope CurrentUser -Force -SkipPublisherCheck
-          $r = Invoke-ScriptAnalyzer -Path src -Recurse -Severity Error, Warning
+          $r = foreach ($p in 'src', 'build', 'tests') { Invoke-ScriptAnalyzer -Path $p -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 }
           $r | Sort-Object Severity, ScriptName, Line | Format-Table Severity, RuleName, ScriptName, Line, Message -AutoSize -Wrap
-          if (@($r | Where-Object Severity -eq 'Error').Count) { exit 1 }
+          $blocking = @($r | Where-Object RuleName -ne 'PSAvoidUsingEmptyCatchBlock')
+          Write-Host "$(@($r).Count) finding(s), $($blocking.Count) blocking"
+          if ($blocking.Count) { exit 1 }

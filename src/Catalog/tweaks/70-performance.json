@@ -27,7 +27,8 @@
       "Warnings": ["Hibernate and Fast Startup stop working.", "On laptops, the battery can drain fully during long sleep."],
       "Actions": [ { "Type": "Exec", "Label": "powercfg /hibernate off",
         "Apply": "powercfg.exe /hibernate off",
-        "Revert": "powercfg.exe /hibernate on",
+        "Capture": "(Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power' -ErrorAction Stop).HibernateEnabled",
+        "Revert": "$o = powercfg.exe /hibernate on 2>&1; if ($LASTEXITCODE -ne 0) { if ($null -eq $Captured) { Remove-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power' -Name HibernateEnabled -ErrorAction SilentlyContinue } else { Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power' -Name HibernateEnabled -Value ([int]$Captured) -Type DWord -ErrorAction Stop }; $global:LASTEXITCODE = 0; Write-WinWardenLog -Component 'Undo' -Level WARN -Message ('powercfg /hibernate on failed (' + ($o -join ' ') + '): the previous HibernateEnabled setting was put back, but this PC cannot use hibernation right now.') }",
         "Test": "(Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power' -ErrorAction Stop).HibernateEnabled -eq 0" } ]
     },
     {

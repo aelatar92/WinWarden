@@ -72,7 +72,7 @@
 | **ملفات التعريف** | Balanced وPrivacy وGaming وWork وLaptop وMinimal، مع ملفات إعدادات JSON قابلة للتصدير لأجهزة أخرى |
 | **مراقب الخصوصية الحي** | أي برنامج يتصل بأي خادم الآن، مع تمييز خوادم القياس والإعلانات والتحليلات، وحظر البرنامج بنقرة *(1.1)* |
 | **مدقق الأمان** | 30 فحصاً للقراءة فقط (BitLocker وSecure Boot وTPM وHVCI وDefender والجدار الناري وRDP/NLA وSMB وLLMNR والمنافذ المفتوحة...) مع درجة أمان وإصلاح بنقرة *(1.1)* |
-| **مركز الجدار الناري** | سماح/حظر لكل برنامج، مدير قواعد (تفعيل/تعطيل أي قاعدة مع إمكانية التراجع)، ووضع **الإغلاق** للاتصالات الصادرة *(1.1)* |
+| **مركز الجدار الناري** | سماح/حظر لكل برنامج، مدير قواعد (تفعيل/تعطيل أي قاعدة مع إمكانية التراجع)، ووضع **الإغلاق** للاتصالات الصادرة *(1.1)*؛ معاينته تعرض برامج VPN وتطبيقات المحادثة والاجتماعات الشغّالة (Teams وZoom وSlack...) التي سيقطعها، لتسمح لها أولاً *(1.1.2)* |
 | **منظف آثار الخصوصية** | كاش وكوكيز وسجل المتصفحات، الملفات الأخيرة، Jump Lists، سجل Run والمستكشف، الحافظة، الصور المصغرة، تقارير الأخطاء، كاش DNS، سلة المحذوفات، مع أداة حذف آمن للملفات *(1.1)* |
 | **قياس الأداء** | زمن الإقلاع، المعالج في الخمول، الذاكرة، العمليات، الخدمات، برامج بدء التشغيل، المهام والاتصالات الخلفية، قبل وبعد *(1.1)* |
 | **إدارة عدة أجهزة** | فحص أو معاينة أو تطبيق ملف إعدادات على عدة أجهزة عبر PowerShell Remoting مع تقرير HTML موحد *(1.1)* |
@@ -151,6 +151,7 @@
 | `WinWarden.cmd -UndoAll` | Undo every WinWarden change |
 | `WinWarden.cmd -DriftCheck [-Fix] [-Notify]` | Find (and re-apply) reverted tweaks |
 | `WinWarden.cmd -Repair <Id>` / `-Tool <Id> [-Out r.html]` | Run a repair / tool |
+| `WinWarden.cmd -Repair Net.RestoreBackup [-Backup Network-20261203-101500]` | Restore a network backup (newest unless you name one) |
 | `WinWarden.cmd -BlockApp <exe>` / `-UnblockApp <exe>` | Block / unblock a program's internet access |
 | `WinWarden.cmd -AllowApp <exe>` | Allow a program (also in Lockdown) |
 | `WinWarden.cmd -Monitor [-Seconds 60] [-Out m.html]` | Live tracker monitor |
@@ -270,12 +271,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-WinWarden.ps1
 - ملف `Registry.pol`، ومحرر hosts وقائمة الزر الأيمن، وحماية الخدمات الحرجة.
 - تصنيف المتتبعات، ومدقق الأمان، والمنظف والحذف الآمن (على ملفات مؤقتة)، والتحقق من بصمة حزمة التحديث،
   وأوامر Fleet، وقياس الأداء، وتفعيل/تعطيل قواعد الجدار الناري (بصلاحية مسؤول).
+- ترتيب ملفات الكتالوج وبصمته متطابقان على PowerShell 5.1 و7، وتحذيرات وضع الإغلاق، واختيار نسخة الشبكة الاحتياطية بالاسم فقط.
 - حالات سلبية: كود مزروع في لقطة، خطوات فاشلة، junctions ومسارات نسبية للحذف الآمن، علامة `'` في مسار الملف الشخصي، ملف إعدادات تالف، دمج `gpt.ini`، حيل في `SHA256SUMS.txt`، والأجهزة التي تديرها مؤسسة.
 - عملية البناء.
 
-GitHub Actions يشغّل الاختبارات على Windows PowerShell 5.1، والبناء مع تشغيل تجريبي على PowerShell 7، مع كل push.
+GitHub Actions يشغّل الاختبارات كاملة على Windows PowerShell 5.1 **و**PowerShell 7، والبناء مع تشغيل تجريبي على PowerShell 7، وPSScriptAnalyzer بالإعدادات في `PSScriptAnalyzerSettings.psd1` (أي ملاحظة توقف البناء ما عدا كتل `catch` الفارغة المراجَعة، وكل قاعدة مستبعدة مشروح سببها في الملف). لا يُستخدم Pester، فالاختبارات مستقلة بذاتها.
 
-**2. معاينة على جهازك بدون أي تغيير**
+**2. كل تعديل داخل Windows Sandbox (تطبيق، فحص، تراجع)**
+
+يطبّق كل تعديل في الكتالوج واحداً واحداً داخل Windows Sandbox، ويفحص حالته، ثم يتراجع عنه، ويتأكد أن حالة كل إجراء رجعت كما كانت تماماً. ويشغّل أيضاً الاختبارات بصلاحية مسؤول، وتشغيلاً كاملاً للأمر من الملف المبني (ملف Balanced ثم `-UndoAll`)، ويفحص صلاحيات مجلد البيانات. لا يُشغَّل شيء على جهازك: السكربت الداخلي يرفض العمل خارج الـ Sandbox. يحتاج ميزة *Windows Sandbox*.
+<div dir="ltr">
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\Sandbox\Start-SandboxTest.ps1 -OutDir C:\Temp\ww-sandbox
+```
+</div>
+
+النتائج: `tweaks.jsonl` (سطر لكل تعديل مع حكمه)، و`suite.txt`، و`cli.json`، و`acl.txt`، و`done.json`. ما لا يمكن اختباره داخل الـ Sandbox: ميزات Windows الاختيارية (DISM غير متاح هناك)، وإعدادات Microsoft Defender (لا يعمل هناك)، وعناصر Wi-Fi (لا يوجد كارت Wi-Fi)، والمتصفحات نفسها (سياساتها تُختبر مع تسجيل وهمي للمتصفح فقط).
+
+**3. معاينة على جهازك بدون أي تغيير**
 <div dir="ltr">
 
 ```powershell
@@ -312,6 +326,8 @@ src/
   Catalog/                 tweaks/*.json, lists/ (profiles, apps, trackers)
 build/Build.ps1
 tests/Test-WinWarden.ps1       automated test suite
+tests/Sandbox/             apply/detect/undo of every tweak inside Windows Sandbox
+PSScriptAnalyzerSettings.psd1  lint rules used by CI
 docs/screenshots/
 ```
 </div>

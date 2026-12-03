@@ -6,7 +6,7 @@
   "Groups": ["Microsoft Defender", "System", "Legacy components"],
   "Items": [
     {
-      "Id": "Security.DefenderNetworkProtection", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Microsoft Defender",
+      "Id": "Security.DefenderNetworkProtection", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Microsoft Defender", "Requires": ["Defender"],
       "Title": "Enable Defender network protection",
       "Description": "Blocks connections from any app to known phishing, scam and malware hosts (not only in Edge). Requires Microsoft Defender to be the active antivirus.",
       "Actions": [ { "Type": "Exec", "Label": "Set-MpPreference EnableNetworkProtection",
@@ -16,7 +16,7 @@
         "Test": "(Get-MpPreference -ErrorAction Stop).EnableNetworkProtection -eq 1" } ]
     },
     {
-      "Id": "Security.DefenderPUA", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Microsoft Defender",
+      "Id": "Security.DefenderPUA", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Microsoft Defender", "Requires": ["Defender"],
       "Title": "Block potentially unwanted apps (PUA)",
       "Description": "Defender blocks adware, bundleware and crypto-miners that are not strictly malware.",
       "Actions": [ { "Type": "Exec", "Label": "Set-MpPreference PUAProtection",

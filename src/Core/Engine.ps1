@@ -9,7 +9,7 @@ function Test-WinWardenCancel { return ($global:WinWardenSync -and $global:WinWa
 
 function Send-WinWardenProgress {
     param([int]$Current, [int]$Total, [string]$Text)
-    Send-WinWardenEvent -Event @{ Type = 'Progress'; Current = $Current; Total = $Total; Text = $Text }
+    Send-WinWardenEvent -Data @{ Type = 'Progress'; Current = $Current; Total = $Total; Text = $Text }
     if ($script:WinWardenConsole -and $Total -gt 0) {
         Write-Progress -Activity 'WinWarden' -Status $Text -PercentComplete ([math]::Min(100, [int](100 * $Current / $Total)))
     }
@@ -61,7 +61,10 @@ function Invoke-WinWardenAudit {
     }
     if ($script:WinWardenConsole) { Write-Progress -Activity 'WinWarden' -Completed }
     $result = $out.ToArray()
-    if (-not $Id -and (!$Target -or $Target -eq 'Current')) { try { Add-WinWardenScorePoint -Audit $result } catch { } }
+    if (-not $Id -and (!$Target -or $Target -eq 'Current')) {
+        try { Add-WinWardenScorePoint -Audit $result }
+        catch { Write-WinWardenLog -Component 'Audit' -Level DEBUG -Message "Score history not updated: $($_.Exception.Message)" }
+    }
     return $result
 }
 
@@ -97,6 +100,12 @@ function New-WinWardenPlan {
         if (-not $it.Supported) { $skipped.Add([pscustomobject]@{ Id = $it.Id; Reason = $it.UnsupportedReason }); continue }
         foreach ($c in @($it.Conflicts)) {
             if ($c -and $c -in $Id) { $errors.Add("'$($it.Id)' conflicts with '$c' - select only one of them.") }
+        }
+        # Items can add warnings that depend on this PC (WarningsFrom = function name), e.g. Lockdown lists the VPN
+        # and chat apps it would cut off. A copy is extended so the catalog item itself never changes.
+        if ($it.WarningsFrom -and $Mode -eq 'Apply' -and (Get-Command $it.WarningsFrom -CommandType Function -ErrorAction SilentlyContinue)) {
+            $extra = @(try { & $it.WarningsFrom } catch { Write-WinWardenLog -Component 'Engine' -Level DEBUG -Message "$($it.WarningsFrom): $($_.Exception.Message)" }) | Where-Object { $_ }
+            if ($extra) { $it = $it.PSObject.Copy(); $it.Warnings = @(@($it.Warnings) + $extra) }
         }
         $planned.Add($it)
         foreach ($w in @($it.Warnings)) { if ($w) { $warnings.Add([pscustomobject]@{ Id = $it.Id; Title = $it.Title; Risk = $it.Risk; Text = $w }) } }
@@ -194,7 +203,7 @@ function Invoke-WinWardenApply {
         $status = if ($itemOk) { Get-WinWardenItemStatus -Item $it -Targets $targets } else { 'Error' }
         if ($itemOk) { Write-WinWardenLog -Component 'Engine' -Level OK -SessionId $sid -Message "$($it.Title) -> $status" }
         $results.Add([pscustomobject]@{ Id = $it.Id; Title = $it.Title; Risk = $it.Risk; Result = $(if ($itemOk) { 'OK' } else { 'Error' }); Status = $status; Error = $errMsg })
-        Send-WinWardenEvent -Event @{ Type = 'ItemDone'; Id = $it.Id; Status = $status }
+        Send-WinWardenEvent -Data @{ Type = 'ItemDone'; Id = $it.Id; Status = $status }
         if (-not $itemOk) { $failed = $true; if ($RollbackOnError) { break } }
     }
 
@@ -412,8 +421,11 @@ function Invoke-WinWardenRevert {
 
 #region Repairs and tools ---------------------------------------------------------------------
 function Invoke-WinWardenRepair {
-    <# Runs a one-shot repair (Repairs.ps1: Invoke-WinWardenRepair_<Handler>), journaled in its own session. #>
-    param([Parameter(Mandatory)][string]$Id)
+    <#
+        Runs a one-shot repair (Repairs.ps1: Invoke-WinWardenRepair_<Handler>), journaled in its own session.
+        -Options is passed to handlers that declare an Options parameter (e.g. Backup for Net.RestoreBackup).
+    #>
+    param([Parameter(Mandatory)][string]$Id, [hashtable]$Options)
     $it = (Get-WinWardenItem -Id $Id)[0]
     if ($it.Kind -ne 'Repair') { throw "$Id is not a repair." }
     if (-not $it.Supported) { throw "$($it.Title) is not supported here: $($it.UnsupportedReason)" }
@@ -425,7 +437,9 @@ function Invoke-WinWardenRepair {
     }
     $fn = "Invoke-WinWardenRepair_$($it.Handler)"
     try {
-        $out = & $fn -Item $it
+        $hp = @{ Item = $it }
+        if ($Options -and (Get-Command $fn).Parameters.ContainsKey('Options')) { $hp.Options = $Options }
+        $out = & $fn @hp
         Add-WinWardenJournal -Session $session -Entry @{ ItemId = $Id; Result = 'OK' }
         Update-WinWardenSession -Session $session -Set @{ Status = 'Completed'; Finished = (Get-Date).ToString('o') }
         Write-WinWardenLog -Component 'Repair' -Level OK -SessionId $session.Id -Message "$($it.Title) completed.$(if ($it.RequiresReboot) { ' Restart required.' })"

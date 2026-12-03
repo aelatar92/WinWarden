@@ -6,7 +6,7 @@
     (no ternary, no null-coalescing, no pipeline chain operators).
 #>
 
-$script:WinWardenVersion = '1.1.1'
+$script:WinWardenVersion = '1.1.2'
 
 # Root of the source tree when running from src\ (dev mode). In the compiled build this
 # is the folder that holds WinWarden.ps1, and resources come from $script:WinWardenEmbedded instead.
@@ -146,12 +146,18 @@ function Get-WinWardenResourceList {
     <# Lists resource paths under a folder prefix, e.g. 'Catalog/tweaks/'. #>
     param([Parameter(Mandatory)][string]$Prefix)
     $Prefix = $Prefix -replace '\\', '/'
+    # Ordinal order: Sort-Object uses the culture rules of the .NET runtime, which put '10-privacy' and '100-network'
+    # in a different order on Windows PowerShell 5.1 (NLS) and PowerShell 7 (ICU). The catalog hash depends on this
+    # order, so a build made with one failed its integrity check when run with the other.
     if ($script:WinWardenEmbedded.Count -gt 0) {
-        return @($script:WinWardenEmbedded.Keys | Where-Object { $_ -like "$Prefix*" } | Sort-Object)
+        [string[]]$list = @($script:WinWardenEmbedded.Keys | Where-Object { $_ -like "$Prefix*" })
+    } else {
+        $dir = Join-Path $script:WinWardenRoot ($Prefix -replace '/', '\')
+        if (-not (Test-Path -LiteralPath $dir)) { return @() }
+        [string[]]$list = @(Get-ChildItem -LiteralPath $dir -File | ForEach-Object { "$Prefix$($_.Name)" })
     }
-    $dir = Join-Path $script:WinWardenRoot ($Prefix -replace '/', '\')
-    if (-not (Test-Path -LiteralPath $dir)) { return @() }
-    return @(Get-ChildItem -LiteralPath $dir -File | Sort-Object Name | ForEach-Object { "$Prefix$($_.Name)" })
+    [Array]::Sort($list, [StringComparer]::Ordinal)
+    return $list
 }
 
 function Test-WinWardenAdmin {
@@ -229,6 +235,19 @@ function ConvertTo-WinWardenRegistryPath {
     return 'Registry::' + $p.TrimEnd('\')
 }
 
+function Test-WinWardenDefenderActive {
+    <# True when Microsoft Defender Antivirus is running in normal (active) mode, so Set-MpPreference settings take effect. #>
+    if ($null -ne $script:WinWardenDefenderActive) { return $script:WinWardenDefenderActive }
+    $ok = $false
+    try {
+        $s = Get-MpComputerStatus -ErrorAction Stop
+        $mode = if ($s.PSObject.Properties['AMRunningMode']) { [string]$s.AMRunningMode } else { '' }
+        $ok = [bool]$s.AntivirusEnabled -and ($mode -eq '' -or $mode -eq 'Normal')
+    } catch { $ok = $false }   # Defender service missing or stopped (e.g. Windows Sandbox, third-party antivirus)
+    $script:WinWardenDefenderActive = $ok
+    return $ok
+}
+
 function Test-WinWardenBuildSupported {
     <# Returns $null when the item supports this build, otherwise the reason it does not. #>
     param([Parameter(Mandatory)]$Item)
@@ -249,6 +268,7 @@ function Test-WinWardenBuildSupported {
                 'Chrome'    { if (-not (Test-WinWardenAppInstalled 'chrome.exe')) { return 'Google Chrome is not installed' } }
                 'Brave'     { if (-not (Test-WinWardenAppInstalled 'brave.exe')) { return 'Brave is not installed' } }
                 'WiFi'      { if (-not (Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.NdisPhysicalMedium -eq 9 })) { return 'No Wi-Fi adapter' } }
+                'Defender'  { if (-not (Test-WinWardenDefenderActive)) { return 'Microsoft Defender is not the active antivirus here (another antivirus is installed, or Defender is off)' } }
                 'Unmanaged' { $env = Get-WinWardenEnvironment; if ($env.Managed) { return "Skipped on a managed PC ($($env.Reason)): it would interfere with your organisation's network or support" } }
             }
         }
@@ -308,8 +328,13 @@ function Get-WinWardenSettings {
         catch {
             # Keep the damaged file: the next Set-WinWardenSetting would otherwise overwrite it with defaults.
             $bad = Join-Path (Split-Path -Parent $f) ('settings.corrupt-' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.json')
-            try { Move-Item -LiteralPath $f -Destination $bad -Force -ErrorAction Stop } catch { }
-            Write-WinWardenLog -Component 'Settings' -Level WARN -Message "settings.json could not be read ($($_.Exception.Message)); it was saved as $(Split-Path -Leaf $bad) and defaults are used."
+            $why = $_.Exception.Message
+            try {
+                Move-Item -LiteralPath $f -Destination $bad -Force -ErrorAction Stop
+                Write-WinWardenLog -Component 'Settings' -Level WARN -Message "settings.json could not be read ($why); it was saved as $(Split-Path -Leaf $bad) and defaults are used."
+            } catch {
+                Write-WinWardenLog -Component 'Settings' -Level WARN -Message "settings.json could not be read ($why) and could not be moved aside ($($_.Exception.Message)); defaults are used for this run."
+            }
         }
     }
     return $h

@@ -90,7 +90,8 @@ hard-coded default values that may not match what *your* PC had. WinWarden takes
   Guest disabled, Memory integrity, RDP off, RDP requires NLA.
 - **Firewall center** (*System > Firewall center*): block or allow any program, enable/disable existing rules, delete
   only WinWarden's own rules. **Lockdown** (Advanced) blocks all outbound traffic except Windows core services, Defender,
-  your browsers and the programs you allow, and is undone from its snapshot.
+  your browsers and the programs you allow, and is undone from its snapshot. Its preview lists the VPN software and the
+  running chat/meeting apps (Teams, Zoom, Slack...) it would cut off, so you can allow them first.
 - **Privacy cleaner** (*Tools > Privacy cleaner*): scan first (count and size), then clean what you tick. Running browsers
   are skipped; cookies, Recycle Bin and jump lists are never pre-selected. Every clean is recorded as a session in History.
   The **shredder** overwrites files with random data, renames and deletes them (on SSDs and cloud-synced folders older
@@ -139,6 +140,7 @@ administrator rights to apply changes. A restore point is created before changes
 | `WinWarden.cmd -UndoAll` | Undo every WinWarden change, newest first |
 | `WinWarden.cmd -DriftCheck [-Fix] [-Notify]` | Find (and re-apply) tweaks that were reverted |
 | `WinWarden.cmd -Repair <Id>` / `-Tool <Id> [-Out r.html]` | Run a repair / a diagnostic tool |
+| `WinWarden.cmd -Repair Net.RestoreBackup [-Backup Network-20261203-101500]` | Restore a network backup (the newest one unless you name another; the list is shown first) |
 | `WinWarden.cmd -BlockApp <exe>` / `-UnblockApp <exe>` | Block / unblock a program's internet access |
 | `WinWarden.cmd -AllowApp <exe>` | Allow a program (also while Lockdown is on) |
 | `WinWarden.cmd -Monitor [-Seconds 60] [-Out m.html]` | Watch which programs contact trackers |
@@ -253,13 +255,31 @@ They cover:
 - `Registry.pol` round-trip, the hosts and context-menu editors, and critical-service protection.
 - Tracker classification, the security audit, the cleaner and shredder (on temporary files), update-package
   hash verification, fleet command lines, benchmarks and firewall rule toggling (as administrator).
+- The catalog order and hash being identical on PowerShell 5.1 and 7, Lockdown's preview warnings, and choosing a
+  network backup by exact name only.
 - Negative cases: code planted in a snapshot, failed steps, junctions and relative paths given to the shredder,
   apostrophes in profile paths, a damaged settings file, `gpt.ini` merging, tricks in `SHA256SUMS.txt`, managed PCs.
 - The build.
 
-GitHub Actions runs the suite on Windows PowerShell 5.1 and a build + dry run on PowerShell 7 for every push.
+GitHub Actions runs the full suite on Windows PowerShell 5.1 **and** PowerShell 7, a PowerShell 7 build + dry run, and
+PSScriptAnalyzer with `PSScriptAnalyzerSettings.psd1` (every finding fails the build except reviewed best-effort empty
+`catch` blocks; each excluded rule is explained in that file). Pester is not used: the suite is self-contained.
 
-**2. Preview on your own PC without changing anything**
+**2. Every tweak in Windows Sandbox (apply, detect, undo)**
+
+Applies, detects and undoes each catalog tweak one by one inside Windows Sandbox and checks that the state of every
+action afterwards is exactly what it was before. It also runs the suite as administrator, a CLI end-to-end run of the
+built script (Balanced profile, then `-UndoAll`) and checks the data folder permissions. Nothing runs on the host: the
+inner script refuses to start outside the Sandbox. Needs the *Windows Sandbox* optional feature.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\Sandbox\Start-SandboxTest.ps1 -OutDir C:\Temp\ww-sandbox
+```
+Results: `tweaks.jsonl` (one line per tweak with its verdict), `suite.txt`, `cli.json`, `acl.txt`, `done.json`.
+The Sandbox cannot exercise everything: optional Windows features (DISM is not available there), Microsoft Defender
+settings (Defender does not run there), Wi-Fi items (no Wi-Fi adapter) and the browsers themselves (their policies are
+tested against a registered placeholder only).
+
+**3. Preview on your own PC without changing anything**
 ```powershell
 .\WinWarden.cmd -Audit
 .\WinWarden.cmd -Profile Privacy -DryRun
@@ -288,6 +308,8 @@ src/
   Catalog/                 tweaks/*.json (categories), lists/ (profiles, apps, trackers)
 build/Build.ps1            single-file build
 tests/Test-WinWarden.ps1       automated test suite
+tests/Sandbox/             apply/detect/undo of every tweak inside Windows Sandbox
+PSScriptAnalyzerSettings.psd1  lint rules used by CI
 docs/screenshots/
 ```
 

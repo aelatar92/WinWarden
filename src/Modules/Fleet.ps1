@@ -33,6 +33,8 @@ function Get-WinWardenFleetScript {
 }
 
 function Invoke-WinWardenFleet {
+    # The remote script blocks get their values through param() and -ArgumentList, not $using:.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseUsingScopeModifierInNewRunspaces', '', Justification = 'Values are passed with -ArgumentList')]
     param(
         [Parameter(Mandatory)][string[]]$ComputerName,
         [ValidateSet('Audit', 'DryRun', 'Apply')][string]$Mode = 'Audit',

@@ -31,6 +31,7 @@ param(
     [switch]$Undo,
     [string]$Session,
     [string]$Repair,
+    [string]$Backup,         # -Repair Net.RestoreBackup: name of the network backup to restore (default: the newest)
     [string]$Tool,
     [string]$Out,
     [string]$Export,
@@ -165,7 +166,7 @@ catch {
     $exitCode = 1
 }
 finally {
-    try { Dismount-WinWardenHives } catch { }
+    try { Dismount-WinWardenHives } catch { Write-WinWardenLog -Component 'Main' -Level WARN -Message "Could not unload user registry hives: $($_.Exception.Message)" }
     if ($PauseAtEnd) { Read-Host "`nFinished (exit code $exitCode). Press Enter to close" | Out-Null }
 }
 exit ([int]$exitCode)

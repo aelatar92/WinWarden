@@ -58,6 +58,16 @@ function Restore-WinWardenServiceState {
     param([Parameter(Mandatory)]$Action, [Parameter(Mandatory)]$State, [string]$UserRoot)
     if (-not $State.Exists) { return }
     Set-WinWardenServiceStartup -Name $Action.Name -StartupType $State.StartupType
+    # sc.exe resets DelayedAutostart; some services ship with DelayedAutostart=1 while Manual (DiagTrack does).
+    # Put the captured flag back so Undo restores the registry exactly as it was.
+    if ($null -ne $State.Delayed -and $State.StartupType -ne 'Automatic') {
+        $key = "HKLM:\SYSTEM\CurrentControlSet\Services\$($Action.Name)"
+        $now = (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).DelayedAutostart
+        if ([int]$now -ne [int]$State.Delayed) {
+            try { Set-ItemProperty -LiteralPath $key -Name DelayedAutostart -Value ([int]$State.Delayed) -Type DWord -ErrorAction Stop }
+            catch { Write-WinWardenLog -Component 'Service' -Level DEBUG -Message "Service $($Action.Name): DelayedAutostart not restored ($($_.Exception.Message))." }
+        }
+    }
     if ($State.StartupType -in 'Automatic', 'AutomaticDelayed') { Start-Service -Name $Action.Name -ErrorAction SilentlyContinue }
 }
 

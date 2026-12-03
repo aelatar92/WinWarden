@@ -39,8 +39,9 @@ function Invoke-WinWardenTool_ConnectivityTest {
     $dns = Resolve-DnsName -Name 'www.microsoft.com' -Type A -DnsOnly -ErrorAction SilentlyContinue
     $sw.Stop()
     Add-Step 'DNS resolution' ($null -ne $dns) $(if ($dns) { "www.microsoft.com resolved in $($sw.ElapsedMilliseconds) ms" } else { 'DNS failed - try Repairs > Flush DNS or another DNS provider.' })
-    $inet = Test-Connection -ComputerName '1.1.1.1' -Count 2 -Quiet -ErrorAction SilentlyContinue
-    Add-Step 'Internet (ping 1.1.1.1)' $inet $(if ($inet) { 'Reachable' } else { 'Unreachable (ISP or firewall)' })
+    $probe = '1.1.1.1'   # public host for ping, path MTU and traceroute (listed in the README network requests)
+    $inet = Test-Connection -ComputerName $probe -Count 2 -Quiet -ErrorAction SilentlyContinue
+    Add-Step "Internet (ping $probe)" $inet $(if ($inet) { 'Reachable' } else { 'Unreachable (ISP or firewall)' })
     # Windows' own connectivity probe (plain HTTP on purpose: captive portals intercept it).
     $webOk = $false; $hd = ''
     try { $r = Invoke-WebRequest -Uri 'http://www.msftconnecttest.com/connecttest.txt' -UseBasicParsing -TimeoutSec 8; $webOk = $r.Content -match 'Microsoft Connect Test'; $hd = "HTTP $($r.StatusCode)" } catch { $hd = $_.Exception.Message }
@@ -51,7 +52,7 @@ function Invoke-WinWardenTool_ConnectivityTest {
         $lo = 1200; $hi = 1472
         while ($lo -lt $hi) {
             $mid = [int][math]::Ceiling(($lo + $hi) / 2)
-            & ping.exe -n 1 -w 1500 -f -l $mid 1.1.1.1 | Out-Null
+            & ping.exe -n 1 -w 1500 -f -l $mid $probe | Out-Null
             if ($LASTEXITCODE -eq 0) { $lo = $mid } else { $hi = $mid - 1 }
         }
         $mtu = $lo + 28
@@ -59,12 +60,12 @@ function Invoke-WinWardenTool_ConnectivityTest {
     }
     $trace = $null
     if ($inet) {
-        $t = Test-NetConnection -ComputerName '1.1.1.1' -TraceRoute -Hops 15 -WarningAction SilentlyContinue -ErrorAction SilentlyContinue
-        if ($t) { $trace = ($t.TraceRoute | ForEach-Object -Begin { $i = 0 } -Process { $i++; '{0,2}  {1}' -f $i, $_ }) -join "`n" }
+        $t = Test-NetConnection -ComputerName $probe -TraceRoute -Hops 15 -WarningAction SilentlyContinue -ErrorAction SilentlyContinue
+        if ($t -and @($t.TraceRoute).Count) { $hops = @($t.TraceRoute); $trace = (0..($hops.Count - 1) | ForEach-Object { '{0,2}  {1}' -f ($_ + 1), $hops[$_] }) -join "`n" }
     }
     $firstFail = $steps | Where-Object { $_.Result -eq 'Fail' } | Select-Object -First 1
     $summary = if ($firstFail) { "Connection breaks at: $($firstFail.Step)" } else { 'All checks passed.' }
-    New-WinWardenToolResult -Title $Item.Title -Sections @(@{ Title = 'Checks'; Rows = $steps.ToArray() }, $(if ($trace) { @{ Title = 'Traceroute to 1.1.1.1'; Text = $trace } })) -Summary $summary
+    New-WinWardenToolResult -Title $Item.Title -Sections @(@{ Title = 'Checks'; Rows = $steps.ToArray() }, $(if ($trace) { @{ Title = "Traceroute to $probe"; Text = $trace } })) -Summary $summary
 }
 
 function Invoke-WinWardenTool_DnsBenchmark {

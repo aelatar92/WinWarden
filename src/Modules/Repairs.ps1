@@ -275,9 +275,15 @@ function Invoke-WinWardenRepair_RemoveGhostAdapters {
 }
 
 function Invoke-WinWardenRepair_RestoreNetworkBackup {
-    param($Item)
-    $dir = Get-ChildItem (Get-WinWardenDataPath -Child Backups) -Directory -Filter 'Network-*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
-    if (-not $dir) { throw 'No network backup found.' }
+    <# Options.Backup = name of the backup to restore (Network-yyyyMMdd-HHmmss); the newest one otherwise. #>
+    param($Item, [hashtable]$Options)
+    $all = @(Get-WinWardenNetworkBackups)
+    if (-not $all.Count) { throw 'No network backup found.' }
+    if ($Options -and $Options.Backup) {
+        $pick = @($all | Where-Object { $_.Name -eq [string]$Options.Backup })   # exact name only: never a path
+        if (-not $pick.Count) { throw "Network backup '$($Options.Backup)' not found. Available: $(($all.Name) -join ', ')" }
+    } else { $pick = @($all[0]) }
+    $dir = Get-Item -LiteralPath $pick[0].Path
     $cfg = Read-WinWardenJson -Path (Join-Path $dir.FullName 'network.json')
     foreach ($a in @($cfg.Adapters)) {
         $now = Get-NetAdapter -Physical | Where-Object { $_.InterfaceGuid -eq $a.Guid -or $_.MacAddress -eq $a.Mac } | Select-Object -First 1
@@ -306,8 +312,17 @@ function Invoke-WinWardenRepair_RestoreNetworkBackup {
         if ($dns) { Set-DnsClientServerAddress -InterfaceIndex $now.ifIndex -ServerAddresses $dns }
         else { Set-DnsClientServerAddress -InterfaceIndex $now.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue }
     }
+    # Each Wi-Fi profile goes back with the scope it had: all users, or only the user running the restore.
+    # Backups made before 1.1.2 did not record the scope; those profiles are added for all users as before.
+    $allUser = if ($cfg.PSObject.Properties['AllUserWifiProfiles']) { @($cfg.AllUserWifiProfiles) } else { $null }
     foreach ($x in Get-ChildItem (Join-Path $dir.FullName 'wifi') -Filter *.xml -ErrorAction SilentlyContinue) {
-        & netsh.exe wlan add profile filename="$($x.FullName)" user=all 2>&1 | Out-Null
+        $scope = 'all'
+        if ($null -ne $allUser) {
+            $name = try { [string]([xml](Get-Content -LiteralPath $x.FullName -Raw -Encoding UTF8)).WLANProfile.name } catch { '' }
+            if ($name -and $name -notin $allUser) { $scope = 'current' }
+        }
+        & netsh.exe wlan add profile filename="$($x.FullName)" user=$scope 2>&1 | Out-Null
+        Write-WinWardenLog -Component 'Repair' -Level DEBUG -Message "Wi-Fi profile $($x.BaseName) restored (user=$scope)."
     }
     $fw = Join-Path $dir.FullName 'firewall.wfw'
     if (Test-Path $fw) { Invoke-WinWardenNative -FilePath 'netsh.exe' -Arguments 'advfirewall', 'import', $fw | Out-Null }
