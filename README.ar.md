@@ -289,7 +289,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Sandbox\Start-SandboxT
 
 النتائج: `tweaks.jsonl` (سطر لكل تعديل مع حكمه)، و`suite.txt`، و`cli.json`، و`acl.txt`، و`done.json`. ما لا يمكن اختباره داخل الـ Sandbox: ميزات Windows الاختيارية (DISM غير متاح هناك)، وإعدادات Microsoft Defender (لا يعمل هناك)، وعناصر Wi-Fi (لا يوجد كارت Wi-Fi)، والمتصفحات نفسها (سياساتها تُختبر مع تسجيل وهمي للمتصفح فقط).
 
-**3. معاينة على جهازك بدون أي تغيير**
+**3. الواجهة الرسومية داخل Windows Sandbox**
+
+يتحكم في الواجهة الحقيقية عن طريق UI Automation كما يفعل المستخدم: يفتح كل صفحة في القائمة الجانبية (ويتأكد أن الصفحة الصحيحة هي المحددة)، ويسجّل أي رسالة تظهر ثم يغلقها، ويعاين ملف Balanced ويطبّقه من لوحة التحكم، ثم يغلق الواجهة ويفتحها من جديد، ويستخدم History ثم *Restore original state*. يجب أن يتطابق الفحص بالأمر قبل الاختبار وبعده. تُحفظ صورة لكل صفحة ولكل رسالة بجانب النتائج.
+<div dir="ltr">
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\Sandbox\Start-SandboxTest.ps1 -OutDir C:\Temp\ww-gui -Gui
+```
+</div>
+
+النتائج: `gui.json` (الصفحات، والرسائل، ونص المعاينة، والعناصر التي طُبّقت، والفروق بعد التراجع، وأخطاء وتحذيرات سجل WinWarden)، وصور `gui-*.png`.
+
+**4. معاينة على جهازك بدون أي تغيير**
 <div dir="ltr">
 
 ```powershell
@@ -326,7 +338,7 @@ src/
   Catalog/                 tweaks/*.json, lists/ (profiles, apps, trackers)
 build/Build.ps1
 tests/Test-WinWarden.ps1       automated test suite
-tests/Sandbox/             apply/detect/undo of every tweak inside Windows Sandbox
+tests/Sandbox/             every tweak (apply/detect/undo) and the GUI, inside Windows Sandbox
 PSScriptAnalyzerSettings.psd1  lint rules used by CI
 docs/screenshots/
 ```

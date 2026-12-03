@@ -11,6 +11,24 @@ $script:WinWardenSevWeight = @{ High = 3; Medium = 2; Low = 1 }
 
 function New-WinWardenCheckResult { param([ValidateSet('Pass', 'Fail', 'Unknown')][string]$Status, [string]$Detail) [pscustomobject]@{ Status = $Status; Detail = $Detail } }
 
+function Get-WinWardenOtherAntivirus {
+    <# Antivirus products other than Microsoft Defender registered with Windows Security Center (client Windows only). #>
+    try {
+        return @(Get-CimInstance -Namespace 'root\SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop |
+                Where-Object { $_.displayName -and $_.displayName -notmatch 'Defender' } | ForEach-Object { [string]$_.displayName } | Sort-Object -Unique)
+    } catch { return @() }
+}
+
+function Get-WinWardenDefenderAbsentResult {
+    <# Result for an antivirus check when Microsoft Defender is not the active antivirus: says who protects the PC, if anyone. #>
+    param($Status, [switch]$Brief)
+    $other = @(Get-WinWardenOtherAntivirus)
+    if ($other) { return (New-WinWardenCheckResult Unknown "Another antivirus is active ($($other -join ', ')); this Defender check does not apply") }
+    if ($Brief) { return (New-WinWardenCheckResult Unknown 'Microsoft Defender is not running here; this check does not apply') }
+    $mode = if ($Status -and $Status.AMRunningMode) { " (mode: $($Status.AMRunningMode))" } else { '' }
+    return (New-WinWardenCheckResult Unknown "Microsoft Defender is not running$mode and no other antivirus is registered with Windows Security Center")
+}
+
 function Get-WinWardenRegValue {
     param([string]$Path, [string]$Name)
     try { return (Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction Stop).$Name } catch { return $null }
@@ -89,21 +107,23 @@ function Get-WinWardenSecurityChecks {
                 if ($n -ge 8) { New-WinWardenCheckResult Pass "$n characters" } else { New-WinWardenCheckResult Fail "$n characters (only affects local accounts; Microsoft accounts use their own policy)" }
             } },
         @{ Id = 'DefenderRealtime'; Category = 'Antivirus'; Severity = 'High'; Title = 'Antivirus real-time protection on'; Test = {
-                $s = Get-MpComputerStatus -ErrorAction Stop
-                if ($s.RealTimeProtectionEnabled) { New-WinWardenCheckResult Pass 'Microsoft Defender real-time protection on' }
-                elseif ($s.AMRunningMode -ne 'Normal') { New-WinWardenCheckResult Unknown "Defender is in $($s.AMRunningMode) mode (another antivirus is active)" }
-                else { New-WinWardenCheckResult Fail 'Real-time protection is OFF' }
+                $s = try { Get-MpComputerStatus -ErrorAction Stop } catch { $null }   # fails when Defender is not running
+                if ($s -and $s.RealTimeProtectionEnabled) { New-WinWardenCheckResult Pass 'Microsoft Defender real-time protection on' }
+                elseif ($s -and $s.AMRunningMode -eq 'Normal') { New-WinWardenCheckResult Fail 'Real-time protection is OFF' }
+                else { Get-WinWardenDefenderAbsentResult -Status $s }
             } },
         @{ Id = 'DefenderSignatures'; Category = 'Antivirus'; Severity = 'Medium'; Title = 'Antivirus definitions up to date (< 3 days)'; Test = {
+                if (-not (Test-WinWardenDefenderActive)) { return (Get-WinWardenDefenderAbsentResult -Brief) }
                 $s = Get-MpComputerStatus -ErrorAction Stop
                 $age = [int]$s.AntivirusSignatureAge
-                if ($s.AMRunningMode -ne 'Normal') { New-WinWardenCheckResult Unknown 'Another antivirus is active' }
-                elseif ($age -le 3) { New-WinWardenCheckResult Pass "$age day(s) old" } else { New-WinWardenCheckResult Fail "$age days old - run Windows Update" }
+                if ($age -le 3) { New-WinWardenCheckResult Pass "$age day(s) old" } else { New-WinWardenCheckResult Fail "$age days old - run Windows Update" }
             } },
         @{ Id = 'PUA'; Category = 'Antivirus'; Severity = 'Low'; Title = 'Potentially unwanted app blocking'; Fix = 'Security.DefenderPUA'; Test = {
+                if (-not (Test-WinWardenDefenderActive)) { return (Get-WinWardenDefenderAbsentResult -Brief) }
                 if ((Get-MpPreference -ErrorAction Stop).PUAProtection -eq 1) { New-WinWardenCheckResult Pass 'On' } else { New-WinWardenCheckResult Fail 'Off' }
             } },
         @{ Id = 'NetworkProtection'; Category = 'Antivirus'; Severity = 'Low'; Title = 'Defender network protection'; Fix = 'Security.DefenderNetworkProtection'; Test = {
+                if (-not (Test-WinWardenDefenderActive)) { return (Get-WinWardenDefenderAbsentResult -Brief) }
                 if ((Get-MpPreference -ErrorAction Stop).EnableNetworkProtection -eq 1) { New-WinWardenCheckResult Pass 'On' } else { New-WinWardenCheckResult Fail 'Off' }
             } },
         @{ Id = 'SmartScreen'; Category = 'Antivirus'; Severity = 'Medium'; Title = 'SmartScreen for apps and files on'; Test = {

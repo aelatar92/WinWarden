@@ -12,11 +12,16 @@
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File tests\Sandbox\Start-SandboxTest.ps1 -OutDir C:\Temp\ww-sandbox
+
+.EXAMPLE
+    # GUI test: every page, Balanced through Preview/Apply, then History > Restore original state (screenshots in OutDir).
+    powershell -NoProfile -ExecutionPolicy Bypass -File tests\Sandbox\Start-SandboxTest.ps1 -OutDir C:\Temp\ww-gui -Gui
 #>
 param(
     [Parameter(Mandatory)][string]$OutDir,
     [string[]]$Only,
     [switch]$NoShutdown,
+    [switch]$Gui,               # run Invoke-GuiTestInSandbox.ps1 instead: drive the GUI with UI Automation
     [int]$MemoryMB = 6144
 )
 $ErrorActionPreference = 'Stop'
@@ -29,8 +34,9 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
 Get-ChildItem -LiteralPath $OutDir -Force | Remove-Item -Recurse -Force
 
-$psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\WWsrc\tests\Sandbox\Invoke-InSandbox.ps1', '-Repo', 'C:\WWsrc', '-Out', 'C:\WWout')
-if ($Only) { $psArgs += @('-Only', ($Only -join ',')) }
+$inner = if ($Gui) { 'Invoke-GuiTestInSandbox.ps1' } else { 'Invoke-InSandbox.ps1' }
+$psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "C:\WWsrc\tests\Sandbox\$inner", '-Repo', 'C:\WWsrc', '-Out', 'C:\WWout')
+if ($Only -and -not $Gui) { $psArgs += @('-Only', ($Only -join ',')) }
 if ($NoShutdown) { $psArgs += '-NoShutdown' }
 $cmd = 'powershell.exe ' + ($psArgs -join ' ')
 $esc = { param($s) [Security.SecurityElement]::Escape($s) }

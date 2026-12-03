@@ -279,7 +279,19 @@ The Sandbox cannot exercise everything: optional Windows features (DISM is not a
 settings (Defender does not run there), Wi-Fi items (no Wi-Fi adapter) and the browsers themselves (their policies are
 tested against a registered placeholder only).
 
-**3. Preview on your own PC without changing anything**
+**3. The GUI in Windows Sandbox**
+
+Drives the real GUI with UI Automation, the way a user would: opens every sidebar page (and checks the right one is
+highlighted), records and closes any message box, previews and applies the Balanced profile from the Dashboard, closes
+and reopens the GUI, then uses History > *Restore original state*. Audits taken with the CLI before and after must
+match. Screenshots of every page and dialog are saved next to the results.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\Sandbox\Start-SandboxTest.ps1 -OutDir C:\Temp\ww-gui -Gui
+```
+Results: `gui.json` (pages, dialogs, preview text, newly applied items, differences after undo, WinWarden log
+errors and warnings) and `gui-*.png`.
+
+**4. Preview on your own PC without changing anything**
 ```powershell
 .\WinWarden.cmd -Audit
 .\WinWarden.cmd -Profile Privacy -DryRun
@@ -308,7 +320,7 @@ src/
   Catalog/                 tweaks/*.json (categories), lists/ (profiles, apps, trackers)
 build/Build.ps1            single-file build
 tests/Test-WinWarden.ps1       automated test suite
-tests/Sandbox/             apply/detect/undo of every tweak inside Windows Sandbox
+tests/Sandbox/             every tweak (apply/detect/undo) and the GUI, inside Windows Sandbox
 PSScriptAnalyzerSettings.psd1  lint rules used by CI
 docs/screenshots/
 ```

@@ -12,6 +12,12 @@ covered there: 7 optional-feature items (DISM does not work in the Sandbox), the
 and the built script applied the Balanced profile (48 items, 0 failed) and `-UndoAll` brought every item back to its
 previous status.
 
+The GUI was then driven in the Sandbox with UI Automation: all 34 sidebar pages opened (each checked against the
+highlighted entry) with no error message and no ERROR in WinWarden's log; *Preview Balanced profile* showed 48 items
+and 125 changes, *Apply now* applied 48 items (score 15 -> 98, restart banner shown); after closing and reopening the
+GUI, History > *Restore original state* undid the session and a CLI audit matched the one taken before the test
+exactly. The GUI exited cleanly (code 0) both times.
+
 ### Fixes
 - **PowerShell 7: changes were blocked.** The catalog hash depended on the culture sort order of the .NET runtime
   (`10-privacy.json` and `100-network.json` sort differently on Windows PowerShell 5.1 and PowerShell 7), so a build
@@ -24,6 +30,12 @@ previous status.
 - **Defender settings** (*network protection*, *PUA*) are skipped with a clear reason when Microsoft Defender is not
   the active antivirus, instead of failing with error `0x800106ba`. *Set the current Wi-Fi as metered* is only offered
   on PCs with a Wi-Fi adapter.
+- **Dashboard hint after Balanced.** With Balanced applied, the hint still said "'Preview Balanced profile' is a safe
+  start" although the item left (*Disable telemetry services*, moderate risk) is not in Balanced. It now names the
+  profile that covers what is left (Privacy), or the category pages when no profile does.
+- **Security audit, antivirus checks** no longer guess "another antivirus is active" or show raw errors such as
+  `0x800106ba` when Microsoft Defender is not running: they name the other antivirus registered with Windows Security
+  Center, or say that Defender is not running and none is registered.
 - A damaged `settings.json` that cannot be moved aside is reported as such (the log said it was saved when it was not).
 - The firewall status page no longer reads every firewall rule for nothing; *Install apps* logs the end of winget's
   output when an install fails; failures to unload user hives or to save the score history are logged.
@@ -40,6 +52,9 @@ previous status.
 - `tests/Sandbox/`: runs the suite as administrator, every tweak (apply, detect, undo, state comparison), a CLI
   end-to-end run of the built script and a data-folder permission check inside Windows Sandbox. The script refuses to
   run outside the Sandbox.
+- `tests/Sandbox/Start-SandboxTest.ps1 -Gui`: drives the GUI in Windows Sandbox (every page with a screenshot, every
+  message box recorded, Balanced through Preview and Apply, History > Restore original state, CLI audits before and
+  after compared).
 - PSScriptAnalyzer: `PSScriptAnalyzerSettings.psd1` documents the excluded rules; CI now fails on any other finding
   (the two errors, hard-coded host names in the connectivity test, and the real warnings were fixed). The 1.1.1 CI
   analyzer job had been failing quietly because it was marked "continue on error".

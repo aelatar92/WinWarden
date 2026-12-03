@@ -492,8 +492,14 @@ function Update-WinWardenDashboard {
     $score = Get-WinWardenPrivacyScore -Audit $Audit
     Set-WinWardenGauge -Score $score
     $scope = 'Privacy', 'Ads', 'AI', 'Security', 'Network', 'Browsers'
-    $open = @($Audit | Where-Object { $_.Kind -eq 'Tweak' -and $_.Recommended -and $_.Status -in 'NotApplied', 'Partial' -and $_.Category -in $scope }).Count
-    $c.ScoreHint.Text = if ($open) { "$open recommended privacy tweak(s) still open. 'Preview Balanced profile' is a safe start." } else { 'All recommended privacy tweaks are in effect.' }
+    $openIds = @($Audit | Where-Object { $_.Kind -eq 'Tweak' -and $_.Recommended -and $_.Status -in 'NotApplied', 'Partial' -and $_.Category -in $scope } | ForEach-Object { $_.Id })
+    $open = $openIds.Count
+    # Point at the profile that really covers what is left: after Balanced, only higher-risk items remain.
+    $inProfile = { param($Name) $p = @(Resolve-WinWardenProfile -Name $Name); @($openIds | Where-Object { $_ -in $p }).Count }
+    $c.ScoreHint.Text = if (-not $open) { 'All recommended privacy tweaks are in effect.' }
+    elseif ((& $inProfile 'Balanced') -gt 0) { "$open recommended privacy tweak(s) still open. 'Preview Balanced profile' is a safe start." }
+    elseif ((& $inProfile 'Privacy') -gt 0) { "$open recommended privacy tweak(s) still open, outside the Balanced profile (moderate risk). 'Preview Privacy profile' covers them; read the warnings first." }
+    else { "$open recommended privacy tweak(s) still open; none is in a profile. Review them on their category page." }
     Update-WinWardenHistoryChart -History $History
     # Drift: tweaks WinWarden applied (and you did not undo) that are no longer in effect.
     $act = @{}; foreach ($i in @($Active)) { $act[$i] = $true }
