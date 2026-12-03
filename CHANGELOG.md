@@ -3,8 +3,8 @@
 ## 1.1.3 - verified in a Hyper-V virtual machine
 
 Everything the Sandbox cannot cover was run in a Hyper-V VM (Windows 11 Pro 26300, Secure Boot, vTPM), each phase
-from a clean checkpoint: every tweak applied, detected and undone (128 of 132 passed, including the optional-feature
-and Defender items; the rest need Wi-Fi or an NPU), every command-line option with its real effect checked, a graceful
+from a clean checkpoint: every tweak applied, detected and undone (129 of 132 passed after the fixes below, including
+the optional-feature and Defender items; the other 3 need Wi-Fi or an NPU), every command-line option with its real effect checked, a graceful
 restart in the middle (all tweaks kept, no drift, `-UndoAll` back to the exact starting state), the GUI on all 34
 pages, every repair, and Fleet over WinRM. The fixes below come from that run.
 

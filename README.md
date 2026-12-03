@@ -7,6 +7,7 @@
 A privacy, debloat, hardening, browser, network and maintenance toolkit for Windows 11 (and Windows 10 22H2),
 with a modern GUI, a full command line, and **real, snapshot-based undo for every tweak**
 ([what cannot be undone](#safety-model) is marked and confirmed separately).
+132 tweaks, 27 repairs and 21 tools, tested tweak by tweak in Windows Sandbox and in a Hyper-V virtual machine.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-00E5FF.svg)](LICENSE)
 ![Windows 11](https://img.shields.io/badge/Windows-11%20%7C%2010%2022H2-0B111A)
@@ -24,13 +25,13 @@ with a modern GUI, a full command line, and **real, snapshot-based undo for ever
 ## Contents
 - [Why WinWarden](#why-winwarden)
 - [Features](#features)
-- [New in 1.1](#new-in-11)
+- [New in 1.1](#new-in-11) (up to 1.1.3)
 - [Quick start](#quick-start)
 - [Command line](#command-line)
 - [Safety model](#safety-model)
 - [Catalog](#catalog)
 - [Screenshots](#screenshots)
-- [Testing](#testing)
+- [Testing](#testing) ([verified results](#verified-results))
 - [Building from source](#building-from-source)
 - [Project layout](#project-layout)
 - [FAQ](#faq)
@@ -59,10 +60,12 @@ hard-coded default values that may not match what *your* PC had. WinWarden takes
 | **Security hardening** | Defender network protection, PUA blocking, Defender sandbox, LSA protection, WPBT, SMBv1 and PowerShell 2.0 removal, AutoPlay, process auditing |
 | **Windows Update** | Security-focused deferral, no auto-restart, active hours, driver exclusion, P2P delivery off (Windows Update is never fully disabled) |
 | **Interface & performance** | Taskbar, Start, File Explorer, classic context menu, dark mode, startup delay, Fast Startup, hibernation, GPU scheduling, power plan (desktop only), visual effects |
-| **Apps** | Remove pre-installed apps (rated Safe / Optional / Unsafe) for current or all users, install programs with winget, OneDrive and Edge removal |
+| **Apps** | Remove 55 pre-installed apps (rated Safe / Optional / Unsafe) for current or all users, install 36 common programs with winget, upgrade everything with winget, OneDrive and Edge removal |
+| **Maintenance & repair** | Temporary files, Disk Cleanup (fixed categories, never Downloads or the Recycle Bin), component store (WinSxS) cleanup, DISM + SFC, Windows Update reset, restore point now, weekly cleanup task, re-apply your tweaks after a feature update |
+| **Windows features** | Turn on Windows Sandbox, WSL, Hyper-V and .NET Framework 3.5 (undoable) |
 | **Network** | 10 diagnostics (connectivity test with MTU and traceroute, DNS benchmark, active connections, proxy and hosts inspectors, Wi-Fi report...), 16 repairs with automatic network backup, DNS providers with DoH, random Wi-Fi MAC, LLMNR/NetBIOS/WPAD hardening, per-program internet blocker, connection-drop monitor |
 | **System managers** | Services (critical services protected), startup apps and scheduled tasks, context-menu cleaner, hosts editor with optional blocklist |
-| **Tools** | Privacy score, camera/microphone/location access history with revoke, hardware and disk health, battery report, crash analyzer, driver backup, support report |
+| **Tools** | Privacy score, camera/microphone/location access history with revoke, startup programs, third-party scheduled tasks, system report, disk health, battery report, crash analyzer, restore points, driver backup, default-app associations export, support report |
 | **Drift guard** | Detects tweaks that Windows Update or apps silently reverted, notifies you, re-applies with one click |
 | **Local Group Policy sync** | Policy tweaks are also written to `Registry.pol`, so they appear in `gpedit.msc` |
 | **Profiles** | Balanced, Privacy, Gaming, Work, Laptop, Minimal, plus exportable JSON configs for other PCs |
@@ -103,6 +106,15 @@ hard-coded default values that may not match what *your* PC had. WinWarden takes
   `TrustedHosts`. Credentials are typed into the standard Windows prompt and never stored.
 - **Updates:** *Settings > Updates* or `-CheckUpdate` / `-Update`. Nothing is contacted unless you ask or enable the
   startup check. The download must match `SHA256SUMS.txt` and parse as valid PowerShell; the old copy is kept as `.bak`.
+
+**Since 1.1.0** (details in [CHANGELOG.md](CHANGELOG.md)):
+- **1.1.1:** security and correctness fixes from a full code review: locked-down data folder, undo never runs code from a
+  snapshot, a stricter shredder, both release files verified by the self-updater.
+- **1.1.2:** verified in Windows Sandbox: PowerShell 7 no longer blocked, exact undo of services and hibernation,
+  Lockdown lists the VPN and meeting apps it would cut off, choose which network backup to restore.
+- **1.1.3:** verified in a Hyper-V virtual machine: Fleet with Drift guard no longer fails on the remote PC, Disk
+  Cleanup no longer hangs, invalid input exits with code `2` and one clear line, *Remove PowerShell 2.0* is detected
+  correctly on 24H2 and later.
 
 ## Quick start
 
@@ -158,7 +170,8 @@ Options:
 - `-RollbackOnError`: undo the whole session if one step fails.
 - `-Silent`: no prompts. Moderate and Advanced items additionally need `-AcceptRisk`.
 
-**Exit codes:** `0` success · `1` completed with errors · `2` blocked (preflight, invalid usage or risk not accepted) · `3` success, restart required.
+**Exit codes:** `0` success · `1` completed with errors · `2` blocked (preflight, risk not accepted, or invalid usage
+such as an unknown profile or item id or a missing or damaged config file) · `3` success, restart required.
 
 ## Safety model
 
@@ -207,6 +220,25 @@ repaired automatically if another account created or changed it). Commands that 
 The catalog is declarative JSON: `src/Catalog/tweaks/*.json` for tweaks, and `src/Catalog/lists/` for profiles and app lists.
 Each item has an `Id`, a `Risk`, `Warnings`, build and hardware requirements, and a list of actions.
 
+| Category | Tweaks | Repairs | Tools |
+|---|---|---|---|
+| Privacy & Telemetry | 20 | | |
+| Ads & Suggested Content | 11 | | |
+| AI Features | 9 | | |
+| Apps | | 3 | |
+| Windows Update | 7 | | |
+| Security Hardening | 17 | | |
+| Interface | 19 | | |
+| Performance & System | 13 | | |
+| Maintenance & Repair | 3 | 6 | |
+| Windows Features | 4 | | |
+| Browser Hardening | 11 | | |
+| Network | 18 | 16 | 11 |
+| System Tools | | 2 | 10 |
+| **Total** | **132** | **27** | **21** |
+
+Lists: 6 profiles, 55 removable apps, 36 installable programs, 69 tracker domains for the live monitor.
+
 Action types:
 - `Registry`, `Service`, `Task`, `Feature`
 - `FirewallRule`, `FirewallRuleState`, `FirewallGroup`, `Dns`
@@ -243,7 +275,7 @@ Accent colour can be switched in Settings (cyan / green / magenta):
 
 **1. Automated tests**
 
-They are safe on a real PC: they write only under `HKCU:\Software\WinWarden-Test` and a temporary folder, and need no Pester.
+84 tests. They are safe on a real PC: they write only under `HKCU:\Software\WinWarden-Test` and a temporary folder, and need no Pester.
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-WinWarden.ps1
 ```
@@ -257,6 +289,8 @@ They cover:
   hash verification, fleet command lines, benchmarks and firewall rule toggling (as administrator).
 - The catalog order and hash being identical on PowerShell 5.1 and 7, Lockdown's preview warnings, and choosing a
   network backup by exact name only.
+- The 1.1.3 fixes: Drift guard when WinWarden already runs from `bin\`, the Disk Cleanup categories (Downloads, the
+  Recycle Bin and previous installations excluded), exit code `2` for invalid input, missing optional features.
 - Negative cases: code planted in a snapshot, failed steps, junctions and relative paths given to the shredder,
   apostrophes in profile paths, a damaged settings file, `gpt.ini` merging, tricks in `SHA256SUMS.txt`, managed PCs.
 - The build.
@@ -277,7 +311,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Sandbox\Start-SandboxT
 Results: `tweaks.jsonl` (one line per tweak with its verdict), `suite.txt`, `cli.json`, `acl.txt`, `done.json`.
 The Sandbox cannot exercise everything: optional Windows features (DISM is not available there), Microsoft Defender
 settings (Defender does not run there), Wi-Fi items (no Wi-Fi adapter) and the browsers themselves (their policies are
-tested against a registered placeholder only).
+tested against a registered placeholder only). The optional features and Defender items were covered in a Hyper-V VM
+instead (see [Verified results](#verified-results)).
 
 **3. The GUI in Windows Sandbox**
 
@@ -296,6 +331,18 @@ errors and warnings) and `gui-*.png`.
 .\WinWarden.cmd -Audit
 .\WinWarden.cmd -Profile Privacy -DryRun
 ```
+
+### Verified results
+
+| Run | Environment | Result |
+|---|---|---|
+| Every tweak: apply, detect, undo, state compared | Windows Sandbox (Windows 11 26100) | 121 of 132 passed; not testable there: 7 optional features, 2 Defender, 2 Wi-Fi |
+| Every tweak: apply, detect, undo, state compared | Hyper-V VM (Windows 11 Pro 26300, Secure Boot, vTPM), clean checkpoint per phase | 129 of 132 passed; not testable: 2 Wi-Fi (no adapter), 1 Recall feature (no NPU) |
+| Every command-line option, with its real effect checked | Hyper-V VM | All passed after the 1.1.3 fixes |
+| Restart in the middle | Hyper-V VM | Every tweak kept, no drift, `-UndoAll` back to the exact starting state |
+| GUI with UI Automation | Windows Sandbox and Hyper-V VM | All 34 pages with no error, Balanced through Preview and Apply, History > *Restore original state* matched the audit taken before |
+| Every repair, the 21 tools, Fleet over WinRM | Hyper-V VM | All passed after the 1.1.3 fixes (`winget upgrade --all` failed inside the fresh VM itself, and WinWarden reported it) |
+| Automated suite | Hyper-V VM as administrator / GitHub Actions on PowerShell 5.1 and 7 | 84 of 84 |
 
 
 ## Building from source
