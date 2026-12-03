@@ -161,9 +161,16 @@ try {
     }
 }
 catch {
-    Write-WinWardenLog -Component 'Main' -Level ERROR -Message "Unhandled error: $($_.Exception.Message) $($_.InvocationInfo.PositionMessage)"
-    if (-not $wantGui) { Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray }
-    $exitCode = 1
+    $usage = Get-WinWardenUsageError -Exception $_.Exception
+    if ($usage) {
+        # Something the user typed (unknown id/profile, bad config file): one plain line, exit code 2.
+        Write-WinWardenLog -Component 'Main' -Level ERROR -Message $usage.Message
+        $exitCode = 2
+    } else {
+        Write-WinWardenLog -Component 'Main' -Level ERROR -Message "Unhandled error: $($_.Exception.Message) $($_.InvocationInfo.PositionMessage)"
+        if (-not $wantGui) { Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray }
+        $exitCode = 1
+    }
 }
 finally {
     try { Dismount-WinWardenHives } catch { Write-WinWardenLog -Component 'Main' -Level WARN -Message "Could not unload user registry hives: $($_.Exception.Message)" }

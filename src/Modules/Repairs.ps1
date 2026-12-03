@@ -98,12 +98,39 @@ function Invoke-WinWardenRepair_CleanTemp {
     return "Removed $count file(s), freed $([math]::Round($freed / 1MB, 1)) MB."
 }
 
+$script:WinWardenCleanupSlot = 6543   # cleanmgr /sagerun slot: value StateFlags6543 under each VolumeCaches handler
+$script:WinWardenCleanupHandlers = @(  # never Downloads, Recycle Bin or Previous Installations
+    'Thumbnail Cache', 'Windows Error Reporting Files', 'Delivery Optimization Files', 'Temporary Setup Files',
+    'Setup Log Files', 'Windows Upgrade Log Files', 'Old ChkDsk Files', 'System error memory dump files',
+    'System error minidump files', 'D3D Shader Cache', 'Diagnostic Data Viewer database files', 'Temporary Sync Files')
+
 function Invoke-WinWardenRepair_DiskCleanup {
+    # /VERYLOWDISK (used before 1.1.3) ends with a "space freed" dialog that waits for a click; started hidden it
+    # hung until the 30-minute timeout. /sagerun runs the categories ticked under our slot and closes by itself.
     param($Item)
-    $drive = $env:SystemDrive.TrimEnd(':')
-    $p = Start-Process -FilePath 'cleanmgr.exe' -ArgumentList "/d $drive /VERYLOWDISK" -PassThru -WindowStyle Hidden
-    if (-not $p.WaitForExit(1800000)) { throw 'Disk Cleanup did not finish within 30 minutes; it keeps running in the background (cleanmgr.exe).' }
-    return 'Disk Cleanup finished.'
+    $root = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches'
+    $flag = 'StateFlags{0:D4}' -f $script:WinWardenCleanupSlot
+    $prev = [ordered]@{}
+    try {
+        foreach ($n in $script:WinWardenCleanupHandlers) {
+            $k = Join-Path $root $n
+            if (-not (Test-Path -LiteralPath $k)) { continue }
+            $prev[$k] = (Get-ItemProperty -LiteralPath $k -Name $flag -ErrorAction SilentlyContinue).$flag
+            Set-ItemProperty -LiteralPath $k -Name $flag -Value 2 -Type DWord
+        }
+        if (-not $prev.Count) { throw 'No Disk Cleanup categories were found on this PC.' }
+        Write-WinWardenLog -Component 'Repair' -Message "> cleanmgr.exe /sagerun:$($script:WinWardenCleanupSlot) ($($prev.Count) categories)"
+        $p = Start-Process -FilePath 'cleanmgr.exe' -ArgumentList "/sagerun:$($script:WinWardenCleanupSlot)" -PassThru -WindowStyle Hidden
+        $null = $p.Handle   # Windows PowerShell 5.1 loses the exit state without a cached handle
+        if (-not $p.WaitForExit(1800000)) { throw 'Disk Cleanup did not finish within 30 minutes; it keeps running in the background (cleanmgr.exe).' }
+    } finally {
+        # Put back whatever the slot held before (normally nothing), so no StateFlags value is left behind.
+        foreach ($k in $prev.Keys) {
+            if ($null -eq $prev[$k]) { Remove-ItemProperty -LiteralPath $k -Name $flag -ErrorAction SilentlyContinue }
+            else { Set-ItemProperty -LiteralPath $k -Name $flag -Value $prev[$k] -Type DWord -ErrorAction SilentlyContinue }
+        }
+    }
+    return "Disk Cleanup finished ($($prev.Count) categories)."
 }
 
 function Invoke-WinWardenRepair_ComponentCleanup {

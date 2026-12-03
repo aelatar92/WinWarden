@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.3 - verified in a Hyper-V virtual machine
+
+Everything the Sandbox cannot cover was run in a Hyper-V VM (Windows 11 Pro 26300, Secure Boot, vTPM), each phase
+from a clean checkpoint: every tweak applied, detected and undone (128 of 132 passed, including the optional-feature
+and Defender items; the rest need Wi-Fi or an NPU), every command-line option with its real effect checked, a graceful
+restart in the middle (all tweaks kept, no drift, `-UndoAll` back to the exact starting state), the GUI on all 34
+pages, every repair, and Fleet over WinRM. The fixes below come from that run.
+
+### Fixes
+- **Fleet: *Drift guard* always failed on the remote PC.** It copies WinWarden to `%ProgramData%\WinWarden\bin`, which
+  is where Fleet runs it from, so the copy failed with "Cannot overwrite the item with itself" and every remote
+  apply of the Balanced profile ended with one failed item and exit code 1. The copy is now skipped when WinWarden
+  already runs from that folder.
+- **Disk Cleanup hung for 30 minutes.** `cleanmgr /VERYLOWDISK` ends with a dialog that waits for a click, and it was
+  started hidden. It now runs `cleanmgr /sagerun` with the categories the description lists (thumbnails, error
+  reports, Delivery Optimization cache, setup/upgrade logs, memory dumps, shader cache); Downloads, the Recycle Bin
+  and previous Windows installations are never cleaned, and the `StateFlags` values it sets are removed afterwards.
+- **Invalid input exits with code 2**, as documented, with one plain error line: an unknown profile or item id, and a
+  missing, damaged or empty config file used to print "Unhandled error" with a stack trace and exit with 1.
+- **Remove PowerShell 2.0** showed "Unknown" on Windows builds that no longer ship the feature (24H2 and later) and
+  was offered again in every profile. A missing optional feature now counts as removed for a "Disabled" target.
+
 ## 1.1.2 - verified in Windows Sandbox
 
 Every catalog tweak was applied, detected and undone one by one in Windows Sandbox (Windows 11 26100, Windows

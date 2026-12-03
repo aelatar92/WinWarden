@@ -127,7 +127,9 @@ function Get-WinWardenFeatureState {
 function Test-WinWardenFeatureApplied {
     param([Parameter(Mandatory)]$Action, [string]$UserRoot)
     $s = Get-WinWardenFeatureState -Action $Action
-    if (-not $s.Exists) { return $null }
+    # A feature this Windows build no longer has (PowerShell 2.0 on 24H2+) is as removed as it gets: a "Disabled"
+    # target is met. Unknown (not elevated) stays unknown, and an "Enabled" target cannot be met.
+    if (-not $s.Exists) { if ($Action.State -eq 'Disabled' -and -not $s.Unknown) { return $true } else { return $null } }
     return $s.State -eq $Action.State
 }
 
@@ -140,7 +142,11 @@ function Set-WinWardenFeatureState {
 function Invoke-WinWardenFeatureApply {
     param([Parameter(Mandatory)]$Action, [string]$UserRoot)
     $s = Get-WinWardenFeatureState -Action $Action
-    if (-not $s.Exists) { Write-WinWardenLog -Component 'Feature' -Level WARN -Message "Optional feature $($Action.FeatureName) not available - skipped."; return }
+    if (-not $s.Exists) {
+        if ($Action.State -eq 'Disabled' -and -not $s.Unknown) { Write-WinWardenLog -Component 'Feature' -Message "Optional feature $($Action.FeatureName) is not part of this Windows build - nothing to remove." }
+        else { Write-WinWardenLog -Component 'Feature' -Level WARN -Message "Optional feature $($Action.FeatureName) not available - skipped." }
+        return
+    }
     if ($s.State -ne $Action.State) { Set-WinWardenFeatureState -Name $Action.FeatureName -State $Action.State }
 }
 

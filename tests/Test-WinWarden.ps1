@@ -586,6 +586,64 @@ Test-Case 'network backups: listed newest first, chosen by exact name only' {
     $null = @(Get-WinWardenAllUserWifiProfileNames)
 }
 
+Write-Host "`n1.1.3: fixes from the Hyper-V VM test" -ForegroundColor Cyan
+Test-Case 'Test-WinWardenSamePath: case, slashes and relative parts do not matter' {
+    Assert-True (Test-WinWardenSamePath 'C:\ProgramData\WinWarden\bin\WinWarden.ps1' 'c:/programdata/winwarden/BIN/./WinWarden.ps1') 'same file not detected'
+    Assert-True (Test-WinWardenSamePath 'C:\ProgramData\WinWarden\bin\' 'C:\ProgramData\WinWarden\bin') 'trailing slash'
+    Assert-True (-not (Test-WinWardenSamePath 'C:\a\WinWarden.ps1' 'C:\b\WinWarden.ps1')) 'different files reported as same'
+    Assert-True (-not (Test-WinWardenSamePath '' 'C:\a')) 'empty path'
+}
+Test-Case 'Install-WinWardenBin keeps the copy it runs from (Fleet runs WinWarden from the bin folder)' {
+    $bin = Get-WinWardenBinPath
+    $self = Join-Path $bin 'WinWarden.ps1'
+    Set-Content -LiteralPath $self -Value '# running copy' -Encoding UTF8
+    $saved = $script:WinWardenCompiledPath
+    try {
+        $script:WinWardenCompiledPath = $self
+        Assert-Equal $self (Install-WinWardenBin) 'returned path'
+        Assert-True (Test-Path -LiteralPath $self) 'running copy deleted'
+        Assert-Equal '# running copy' ((Get-Content -LiteralPath $self -Raw).Trim()) 'running copy changed'
+        # A copy started from somewhere else still replaces it.
+        $other = Join-Path $env:WinWarden_DATA 'elsewhere\WinWarden.ps1'
+        New-Item -ItemType Directory -Force -Path (Split-Path $other) | Out-Null
+        Set-Content -LiteralPath $other -Value '# new version' -Encoding UTF8
+        $script:WinWardenCompiledPath = $other
+        Install-WinWardenBin | Out-Null
+        Assert-Equal '# new version' ((Get-Content -LiteralPath $self -Raw).Trim()) 'bin copy not updated'
+    } finally { $script:WinWardenCompiledPath = $saved }
+}
+Test-Case 'usage errors: unknown id, unknown profile, missing or damaged config are marked as usage errors' {
+    $cases = @(
+        { Get-WinWardenItem -Id 'Does.Not.Exist' }
+        { Resolve-WinWardenProfile -Name 'NoSuchProfile' }
+        { Import-WinWardenConfig -Path (Join-Path $env:WinWarden_DATA 'missing.json') }
+        { $f = Join-Path $env:WinWarden_DATA 'bad.json'; Set-Content -LiteralPath $f -Value '{ not json'; Import-WinWardenConfig -Path $f }
+        { $f = Join-Path $env:WinWarden_DATA 'noitems.json'; Set-Content -LiteralPath $f -Value '{ "Options": {} }'; Import-WinWardenConfig -Path $f }
+    )
+    foreach ($c in $cases) {
+        $caught = $null
+        try { & $c | Out-Null } catch { $caught = $_ }
+        Assert-True $caught "no error for: $c"
+        Assert-True (Get-WinWardenUsageError -Exception $caught.Exception) "not a usage error: $($caught.Exception.Message)"
+    }
+    Assert-True ($null -eq (Get-WinWardenUsageError -Exception (New-Object InvalidOperationException 'x'))) 'ordinary error taken for a usage error'
+}
+Test-Case 'Feature action: a missing feature meets a Disabled target, not an Enabled one; unknown stays unknown' {
+    ${function:Get-WinWardenFeatureState} = { param($Action) [pscustomobject]@{ Exists = $false } }
+    Assert-Equal $true (Test-WinWardenFeatureApplied -Action ([pscustomobject]@{ Type = 'Feature'; FeatureName = 'Gone'; State = 'Disabled' })) 'Disabled target'
+    Assert-True ($null -eq (Test-WinWardenFeatureApplied -Action ([pscustomobject]@{ Type = 'Feature'; FeatureName = 'Gone'; State = 'Enabled' }))) 'Enabled target'
+    ${function:Get-WinWardenFeatureState} = { param($Action) [pscustomobject]@{ Exists = $false; Unknown = $true } }
+    Assert-True ($null -eq (Test-WinWardenFeatureApplied -Action ([pscustomobject]@{ Type = 'Feature'; FeatureName = 'Gone'; State = 'Disabled' }))) 'not elevated must stay unknown'
+}
+Test-Case 'Disk Cleanup uses /sagerun (no blocking dialog) and never cleans Downloads, Recycle Bin or old Windows' {
+    $def = (Get-Command Invoke-WinWardenRepair_DiskCleanup).Definition
+    Assert-True ($def -match 'ArgumentList "/sagerun:') 'not run with /sagerun'
+    Assert-True ($def -notmatch 'ArgumentList "[^"]*VERYLOWDISK') 'still uses /VERYLOWDISK'
+    foreach ($h in 'DownloadsFolder', 'Recycle Bin', 'Previous Installations', 'Update Cleanup') {
+        Assert-True ($h -notin $script:WinWardenCleanupHandlers) "$h must not be cleaned"
+    }
+}
+
 if (-not $SkipBuild) {
     Write-Host "`nBuild" -ForegroundColor Cyan
     $dist = Join-Path $env:WinWarden_DATA 'dist'
@@ -603,6 +661,14 @@ if (-not $SkipBuild) {
         $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dist 'WinWarden.ps1') -Profile Balanced -DryRun -NoElevate 2>&1
         Assert-Equal 0 $LASTEXITCODE 'exit code'
         Assert-True (($o -join "`n") -match 'Dry run') 'no dry-run message'
+    }
+    Test-Case 'built script: invalid input exits 2 with one plain line (no stack trace)' {
+        $bad = Join-Path $env:WinWarden_DATA 'bad-config.json'; Set-Content -LiteralPath $bad -Value '{ not json'
+        foreach ($a in @(@('-Profile', 'NoSuchProfile', '-DryRun'), @('-Config', $bad, '-DryRun'))) {
+            $o = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dist 'WinWarden.ps1') @a -NoElevate 2>&1 | ForEach-Object { "$_" }) -join "`n"
+            Assert-Equal 2 $LASTEXITCODE "exit code for $($a -join ' ')"
+            Assert-True ($o -notmatch 'Unhandled error|at <ScriptBlock>') "stack trace shown for $($a -join ' '): $o"
+        }
     }
     Test-Case 'built script: stamped catalog hash equals the runtime hash' {
         $m = [regex]::Match([IO.File]::ReadAllText((Join-Path $dist 'WinWarden.ps1')), "CatalogHashExpected = '([0-9A-F]{64})'")

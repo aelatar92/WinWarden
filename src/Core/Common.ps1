@@ -6,7 +6,7 @@
     (no ternary, no null-coalescing, no pipeline chain operators).
 #>
 
-$script:WinWardenVersion = '1.1.2'
+$script:WinWardenVersion = '1.1.3'
 
 # Root of the source tree when running from src\ (dev mode). In the compiled build this
 # is the folder that holds WinWarden.ps1, and resources come from $script:WinWardenEmbedded instead.
@@ -300,6 +300,33 @@ function Save-WinWardenJson {
 function Read-WinWardenJson {
     param([Parameter(Mandatory)][string]$Path)
     return ([IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8) | ConvertFrom-Json)
+}
+
+function Test-WinWardenSamePath {
+    <# True when two paths name the same file or folder (full path, case-insensitive, trailing slash ignored). #>
+    param([string]$Path, [string]$Other)
+    if ([string]::IsNullOrWhiteSpace($Path) -or [string]::IsNullOrWhiteSpace($Other)) { return $false }
+    try { $a = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/'); $b = [IO.Path]::GetFullPath($Other).TrimEnd('\', '/') } catch { return $false }
+    return [string]::Equals($a, $b, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function New-WinWardenUsageError {
+    <#
+        An error caused by what the user typed (unknown id or profile, bad config file). The entry point reports it
+        as one plain line with exit code 2 ("invalid usage"), not as an unhandled error with a stack trace.
+    #>
+    param([Parameter(Mandatory)][string]$Message)
+    $e = New-Object System.ArgumentException $Message
+    $e.Data['WinWardenUsage'] = $true
+    return $e
+}
+
+function Get-WinWardenUsageError {
+    <# The usage error inside an exception chain (wrapped by PowerShell or .NET), or $null. #>
+    param($Exception)
+    $e = $Exception
+    while ($e) { if ($e.Data -and $e.Data['WinWardenUsage']) { return $e }; $e = $e.InnerException }
+    return $null
 }
 
 function Restart-WinWardenExplorer {

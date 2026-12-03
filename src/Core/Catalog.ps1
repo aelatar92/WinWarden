@@ -124,7 +124,7 @@ function Get-WinWardenItem {
     $cat = Import-WinWardenCatalog
     if ($Id) {
         $out = foreach ($i in $Id) {
-            if (-not $cat.ById.ContainsKey($i)) { throw "Unknown catalog id: $i" }
+            if (-not $cat.ById.ContainsKey($i)) { throw (New-WinWardenUsageError "Unknown catalog id: $i (see -List)") }
             $cat.ById[$i]
         }
         return @($out)
@@ -145,7 +145,7 @@ function Resolve-WinWardenProfile {
     param([Parameter(Mandatory)][string]$Name)
     $cat = Import-WinWardenCatalog
     $p = $cat.Profiles | Where-Object { $_.Name -eq $Name } | Select-Object -First 1
-    if (-not $p) { throw "Unknown profile '$Name'. Available: $(($cat.Profiles.Name) -join ', ')" }
+    if (-not $p) { throw (New-WinWardenUsageError "Unknown profile '$Name'. Available: $(($cat.Profiles.Name) -join ', ')") }
     $maxRisk = [array]::IndexOf($script:WinWardenRisks, $(if ($p.MaxRisk) { $p.MaxRisk } else { 'Safe' }))
     $ids = New-Object System.Collections.Generic.List[string]
     foreach ($i in $cat.Items) {
@@ -175,9 +175,10 @@ function Export-WinWardenConfig {
 function Import-WinWardenConfig {
     <# Reads a config file; returns @{ Items = ids; Options = hashtable; Skipped = unknown ids }. #>
     param([Parameter(Mandatory)][string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) { throw "Config file not found: $Path" }
-    $cfg = Read-WinWardenJson -Path $Path
-    if (-not $cfg.Items) { throw "Config file has no 'Items' list: $Path" }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw (New-WinWardenUsageError "Config file not found: $Path") }
+    try { $cfg = Read-WinWardenJson -Path $Path }
+    catch { throw (New-WinWardenUsageError "Config file is not valid JSON: $Path ($($_.Exception.Message.Trim()))") }
+    if (-not $cfg.Items) { throw (New-WinWardenUsageError "Config file has no 'Items' list: $Path") }
     $cat = Import-WinWardenCatalog
     $ok = @(); $skipped = @()
     foreach ($i in @($cfg.Items)) { if ($cat.ById.ContainsKey($i)) { $ok += $i } else { $skipped += $i } }

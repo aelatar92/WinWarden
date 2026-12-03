@@ -17,16 +17,22 @@ function Get-WinWardenBinPath {
 function Install-WinWardenBin {
     <# Copies WinWarden itself to the bin folder so scheduled tasks keep working if the download folder is deleted. #>
     $bin = Get-WinWardenBinPath
+    $dest = Join-Path $bin 'WinWarden.ps1'
+    $compiled = $script:WinWardenCompiledPath -and (Test-Path -LiteralPath $script:WinWardenCompiledPath)
+    # Already running from the bin folder (Fleet deploys there, or the user started that copy): it cannot be copied
+    # onto itself, and it must not be deleted below either.
+    $source = if ($compiled) { $script:WinWardenCompiledPath } else { $script:WinWardenRoot }
+    if (Test-WinWardenSamePath -Path $source -Other $(if ($compiled) { $dest } else { $bin })) { return $dest }
     # Delete first: overwriting a file keeps its owner, and with it that owner's rights to the file.
     foreach ($old in Get-ChildItem -LiteralPath $bin -Force -ErrorAction SilentlyContinue) {
         if (-not (Test-WinWardenTrustedItem -Path $old.FullName)) { Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction SilentlyContinue }
     }
-    if ($script:WinWardenCompiledPath -and (Test-Path -LiteralPath $script:WinWardenCompiledPath)) {
-        Copy-Item -LiteralPath $script:WinWardenCompiledPath -Destination (Join-Path $bin 'WinWarden.ps1') -Force
+    if ($compiled) {
+        Copy-Item -LiteralPath $script:WinWardenCompiledPath -Destination $dest -Force
     } else {
         Copy-Item -Path (Join-Path $script:WinWardenRoot '*') -Destination $bin -Recurse -Force
     }
-    return (Join-Path $bin 'WinWarden.ps1')
+    return $dest
 }
 
 function New-WinWardenTaskPrincipal {
