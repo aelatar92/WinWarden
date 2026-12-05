@@ -644,6 +644,194 @@ Test-Case 'Disk Cleanup uses /sagerun (no blocking dialog) and never cleans Down
     }
 }
 
+Write-Host "`n1.1.4: undo, rollback and storage correctness" -ForegroundColor Cyan
+Test-Case 'an item whose restore fails stays in effect and can be undone again' {
+    New-Item $testKey -Force | Out-Null; Set-ItemProperty $testKey -Name U1 -Value 1 -Type DWord
+    $r = Invoke-WinWardenAdhoc -Id 'Custom.U1' -Title 'u1' -Actions @([pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'U1'; Value = 2 })
+    function Restore-WinWardenRegistryState { throw 'simulated restore failure' }
+    try { $u = Undo-WinWardenSession -SessionId $r.SessionId } finally { Remove-Item Function:\Restore-WinWardenRegistryState }
+    Assert-Equal 1 $u.Failed 'failed count'
+    Assert-True ('Custom.U1' -notin @((Get-WinWardenSession -Id $r.SessionId).Meta.UndoneItems)) 'item marked undone although its restore failed'
+    Assert-Equal 1 @(Get-WinWardenUndoAllPlan | Where-Object { $_.Id -eq $r.SessionId }).Count 'session dropped from Undo all'
+    Assert-Equal 1 (Get-WinWardenUndoExitCode -Results @($u)) 'exit code'
+    $u2 = Undo-WinWardenSession -SessionId $r.SessionId
+    Assert-Equal 0 $u2.Failed 'retry failed'
+    Assert-Equal 1 ((Get-ItemProperty $testKey).U1) 'value after retry'
+}
+Test-Case 'a rollback that fails is RollbackIncomplete, keeps the item active and stays undoable' {
+    Set-ItemProperty $testKey -Name A -Value 9 -Type DWord
+    function Restore-WinWardenRegistryState { throw 'simulated restore failure' }
+    try { $r = Invoke-WinWardenApply -Id 'Test.Item', 'Test.Bad' -NoRestorePoint -RollbackOnError } finally { Remove-Item Function:\Restore-WinWardenRegistryState }
+    Assert-Equal 'RollbackIncomplete' $r.Status 'status'
+    $m = (Get-WinWardenSession -Id $r.SessionId).Meta
+    Assert-True ('Test.Item' -notin @($m.UndoneItems)) 'Test.Item marked undone'
+    Assert-True ('Test.Item' -in @(Get-WinWardenActiveItems)) 'Test.Item not reported active'
+    $u = Undo-WinWardenSession -SessionId $r.SessionId -Force
+    Assert-Equal 0 $u.Failed 'undo after the failed rollback'
+    Assert-Equal 9 ((Get-ItemProperty $testKey).A) 'A after undo'
+}
+Test-Case 'a failure before the first snapshot rolls back cleanly (no exception, no Running session)' {
+    function Get-WinWardenBoomDescription { @{ Target = 'boom'; New = 'x' } }
+    function Format-WinWardenBoomState { 'x' }
+    $cat.ById['Test.Boom'] = [pscustomobject]@{ Id = 'Test.Boom'; Title = 'Boom'; Description = 'x'; Kind = 'Tweak'; Risk = 'Safe'; Category = 'Test'; Group = 'G'; Supported = $true; Reversible = $true
+        Actions = @([pscustomobject]@{ Type = 'Boom' }) }
+    $r = Invoke-WinWardenApply -Id 'Test.Boom' -NoRestorePoint -RollbackOnError
+    Assert-Equal 'RolledBack' $r.Status 'status'
+    Assert-Equal 'RolledBack' (Get-WinWardenSession -Id $r.SessionId).Meta.Status 'stored status'
+}
+Test-Case 'Undo all continues past a failed session but skips older sessions on the same settings' {
+    $null = Undo-WinWardenAll
+    Set-ItemProperty $testKey -Name V -Value 1 -Type DWord; Set-ItemProperty $testKey -Name W -Value 1 -Type DWord
+    $indep = Invoke-WinWardenAdhoc -Id 'Custom.W1' -Title 'w1' -Actions @([pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'W'; Value = 2 })
+    Start-Sleep -Milliseconds 20
+    $old = Invoke-WinWardenAdhoc -Id 'Custom.V1' -Title 'v1' -Actions @([pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'V'; Value = 2 })
+    Start-Sleep -Milliseconds 20
+    $new = Invoke-WinWardenAdhoc -Id 'Custom.V2' -Title 'v2' -Actions @([pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'V'; Value = 3 })
+    $orig = ${function:Restore-WinWardenRegistryState}
+    function Restore-WinWardenRegistryState { param($Action, $State, $UserRoot) if ($Action.Name -eq 'V') { throw 'simulated' }; & $orig -Action $Action -State $State -UserRoot $UserRoot }
+    try { $res = @(Undo-WinWardenAll) } finally { Remove-Item Function:\Restore-WinWardenRegistryState }
+    Assert-Equal 'CompletedWithErrors' ($res | Where-Object Session -eq $new.SessionId).Status 'newest session'
+    Assert-Equal 'Skipped' ($res | Where-Object Session -eq $old.SessionId).Status 'older session on the same value'
+    Assert-Equal 'Completed' ($res | Where-Object Session -eq $indep.SessionId).Status 'independent session'
+    Assert-Equal 1 ((Get-ItemProperty $testKey).W) 'independent session not undone'
+    Assert-Equal 3 ((Get-ItemProperty $testKey).V) 'value changed although its newest session failed'
+    Assert-Equal 1 (Get-WinWardenUndoExitCode -Results $res) 'exit code'
+    $null = Undo-WinWardenAll
+    Assert-Equal 1 ((Get-ItemProperty $testKey).V) 'original value after the second Undo all'
+    Assert-Equal 0 @(Get-WinWardenUndoAllPlan).Count 'nothing left'
+}
+Test-Case 'a journal line cut off by a crash does not block undo' {
+    Set-ItemProperty $testKey -Name J -Value 1 -Type DWord
+    $r = Invoke-WinWardenAdhoc -Id 'Custom.J' -Title 'j' -Actions @([pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'J'; Value = 2 })
+    [IO.File]::AppendAllText((Join-Path (Get-WinWardenSession -Id $r.SessionId).Dir 'journal.jsonl'), '{"ItemId":"Custom.J","Resu')
+    $null = Undo-WinWardenSession -SessionId $r.SessionId
+    Assert-Equal 1 ((Get-ItemProperty $testKey).J) 'value after undo'
+}
+Test-Case 'a damaged snapshot is an error, not an empty snapshot' {
+    $r = Invoke-WinWardenAdhoc -Id 'Custom.Dmg' -Title 'dmg' -Actions @([pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'Dmg'; Value = 1 })
+    [IO.File]::WriteAllText((Join-Path (Get-WinWardenSession -Id $r.SessionId).Dir 'snapshot.json'), '[{"ItemId":"Custom.Dmg","Sta')
+    $threw = $false; try { Undo-WinWardenSession -SessionId $r.SessionId | Out-Null } catch { $threw = $_.Exception.Message -match 'damaged' }
+    Assert-True $threw 'damaged snapshot not reported'
+    Assert-True ('Custom.Dmg' -notin @((Get-WinWardenSessions | Where-Object Id -eq $r.SessionId).UndoneItems)) 'marked undone'
+    Remove-Item -LiteralPath (Get-WinWardenSessions | Where-Object Id -eq $r.SessionId).Dir -Recurse -Force
+    Remove-ItemProperty $testKey -Name Dmg -ErrorAction SilentlyContinue
+}
+Test-Case 'JSON files are replaced in one step (no temporary file left, empty arrays kept)' {
+    $f = Join-Path $env:WinWarden_DATA 'atomic.json'
+    Save-WinWardenJson -InputObject @{ A = 1 } -Path $f
+    Save-WinWardenJson -InputObject @{ A = 2 } -Path $f
+    Assert-Equal 2 (Read-WinWardenJson -Path $f).A 'content'
+    Assert-Equal 0 @(Get-ChildItem $env:WinWarden_DATA -Filter 'atomic.json.tmp-*').Count 'temporary file left'
+    Save-WinWardenJson -InputObject @() -Path $f
+    Assert-Equal '[]' ([IO.File]::ReadAllText($f).Trim()) 'empty array'
+    # The swap really happens in one step (it used to fall back to an in-place copy on every call).
+    $fi = Get-Item -LiteralPath $f; $fi.IsReadOnly = $true
+    try {
+        $threw = $false; try { Save-WinWardenJson -InputObject @{ A = 3 } -Path $f } catch { $threw = $true }
+        Assert-True $threw 'a failed replace was hidden'
+        Assert-Equal '[]' ([IO.File]::ReadAllText($f).Trim()) 'original changed by a failed save'
+        Assert-Equal 0 @(Get-ChildItem $env:WinWarden_DATA -Filter 'atomic.json.tmp-*').Count 'temporary file left after a failed save'
+    } finally { $fi.IsReadOnly = $false }
+}
+Test-Case 'an empty or cut-off snapshot.json is reported as damaged, also by -Revert' {
+    $r = Invoke-WinWardenAdhoc -Id 'Custom.Zero' -Title 'zero' -Actions @([pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'Zero'; Value = 1 })
+    $snap = Join-Path (Get-WinWardenSession -Id $r.SessionId).Dir 'snapshot.json'
+    foreach ($content in '', "  `r`n") {
+        [IO.File]::WriteAllText($snap, $content)
+        $threw = $false; try { Get-WinWardenSession -Id $r.SessionId | Out-Null } catch { $threw = $_.Exception.Message -match 'damaged' }
+        Assert-True $threw "snapshot '$content' read as empty"
+        $threw = $false; try { Find-WinWardenSnapshotForItem -ItemId 'Custom.Zero' | Out-Null } catch { $threw = $true }
+        Assert-True $threw 'revert lookup skipped the damaged newest snapshot'
+    }
+    Remove-Item -LiteralPath (Split-Path $snap) -Recurse -Force
+    Remove-ItemProperty $testKey -Name Zero -ErrorAction SilentlyContinue
+}
+Test-Case 'an ISO-date-like REG_SZ survives snapshot, JSON and undo unchanged (PowerShell 7)' {
+    New-ItemProperty $testKey -Name D -PropertyType String -Value '2026-12-05T10:00:00Z' -Force | Out-Null
+    New-ItemProperty $testKey -Name DM -PropertyType MultiString -Value @('2026-01-01T00:00:00Z', '') -Force | Out-Null
+    foreach ($n in 'D', 'DM') {
+        $a = [pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = $n; Kind = 'String'; Value = 'x' }
+        $before = (Get-ItemProperty $testKey).$n
+        $f = Join-Path $env:WinWarden_DATA "date-$n.json"
+        Save-WinWardenJson -InputObject (Invoke-WinWardenActionVerb -Verb State -Action $a) -Path $f
+        Invoke-WinWardenActionVerb -Verb Apply -Action $a
+        Invoke-WinWardenActionVerb -Verb Restore -Action $a -State (Read-WinWardenJson -Path $f)
+        Assert-Equal (@($before) -join '|') (@((Get-ItemProperty $testKey).$n) -join '|') "value $n after undo"
+    }
+    Assert-Equal 'MultiString' ((Get-Item $testKey).GetValueKind('DM')) 'kind'
+}
+Test-Case 'undo removes every empty key the change created, not only the last one' {
+    $a = [pscustomobject]@{ Type = 'Registry'; Path = "$testKey\P1\P2\P3"; Name = 'X'; Value = 1 }
+    $s = Invoke-WinWardenActionVerb -Verb State -Action $a
+    Invoke-WinWardenActionVerb -Verb Apply -Action $a
+    Invoke-WinWardenActionVerb -Verb Restore -Action $a -State ($s | ConvertTo-Json | ConvertFrom-Json)
+    Assert-True (-not (Test-Path "$testKey\P1")) 'parent key left behind'
+    Assert-True (Test-Path $testKey) 'pre-existing key removed'
+}
+Test-Case 'restoring into a user hive that is not loaded fails instead of reporting success' {
+    $a = [pscustomobject]@{ Type = 'Registry'; Path = 'HKCU:\Software\X'; Name = 'Y'; Value = 1 }
+    $st = [pscustomobject]@{ Path = 'Registry::HKEY_USERS\WinWarden_NotLoaded\Software\X'; KeyExists = $false; ValueExists = $false }
+    $threw = $false; try { Restore-WinWardenRegistryState -Action $a -State $st } catch { $threw = $true }
+    Assert-True $threw 'restore into an unloaded hive reported as done'
+}
+Test-Case 'Exec: a failed Capture leaves the setting alone on undo' {
+    $cf = [pscustomobject]@{ Type = 'Exec'; Label = 'cf'; Apply = '1'; Capture = 'throw "cannot read"'; Revert = "Set-ItemProperty -Path '$testKey' -Name CF -Value 1"; Test = '$false' }
+    $st = Invoke-WinWardenActionVerb -Verb State -Action $cf
+    Assert-True $st.CaptureFailed 'capture failure not recorded'
+    Assert-True (@(Restore-WinWardenExecState -Action $cf -State $st) -contains 'NotReverted') 'not reported as left in place'
+    Assert-True ($null -eq (Get-ItemProperty $testKey).CF) 'Revert ran on a guessed value'
+}
+Test-Case 'Exec: a command error inside Apply fails the step (GUI and CLI alike)' {
+    $x = [pscustomobject]@{ Type = 'Exec'; Apply = "Get-Item -LiteralPath '$testKey\NoSuchKey'; 'reached'" }
+    $threw = $false; try { Invoke-WinWardenExecApply -Action $x } catch { $threw = $true }
+    Assert-True $threw 'error inside Apply ignored'
+}
+Test-Case 'Exec: stderr from a native program does not fail a step on PowerShell 5.1, even under Stop' {
+    $ErrorActionPreference = 'Stop'   # what the CLI uses
+    $n = [pscustomobject]@{ Type = 'Exec'; Apply = "cmd.exe /c 'echo warning 1>&2' | Out-Null; `$o = cmd.exe /c 'echo w2 1>&2' 2>&1" }
+    Invoke-WinWardenExecApply -Action $n
+    $bad = [pscustomobject]@{ Type = 'Exec'; Apply = "cmd.exe /c 'exit 5'" }
+    $threw = $false; try { Invoke-WinWardenExecApply -Action $bad } catch { $threw = $_.Exception.Message -match 'code 5' }
+    Assert-True $threw 'native exit code ignored'
+}
+Test-Case 'Exec: a Test with several results is applied only when all are true' {
+    Assert-Equal 'False' (Test-WinWardenExecApplied -Action ([pscustomobject]@{ Test = '$true; $false' })) 'mixed'
+    Assert-Equal 'True' (Test-WinWardenExecApplied -Action ([pscustomobject]@{ Test = '$true; $true' })) 'all true'
+    Assert-Equal 'False' (Test-WinWardenExecApplied -Action ([pscustomobject]@{ Test = 'Write-Output 1; $false' })) 'stray output'
+}
+Test-Case 'Exec undo finds the Revert by label, so reordered catalog actions never run the wrong one' {
+    $cat.ById['Test.Lbl'] = [pscustomobject]@{ Id = 'Test.Lbl'; Title = 'x'; Description = 'x'; Kind = 'Tweak'; Risk = 'Safe'; Category = 'Test'; Group = 'G'; Supported = $true; Reversible = $true
+        Actions = @([pscustomobject]@{ Type = 'Exec'; Label = 'first'; Apply = '1'; Revert = '1' }, [pscustomobject]@{ Type = 'Exec'; Label = 'second'; Apply = '1'; Revert = '2' }) }
+    Assert-Equal 'second' (Get-WinWardenCatalogExecAction -ItemId 'Test.Lbl' -Index 0 -Label 'second').Label 'moved action'
+    Assert-True ($null -eq (Get-WinWardenCatalogExecAction -ItemId 'Test.Lbl' -Index 0 -Label 'renamed')) 'unknown label matched by position'
+    Assert-Equal 'second' (Get-WinWardenCatalogExecAction -ItemId 'Test.Lbl' -Index 1).Label 'old snapshot without a label'
+}
+Test-Case 'sessions sort by the real time across a daylight-saving change' {
+    $root = Get-WinWardenDataPath -Child Sessions
+    $mk = { param($id, $created) $d = Join-Path $root $id; New-Item -ItemType Directory $d -Force | Out-Null; Save-WinWardenJson -InputObject @{ Id = $id; Mode = 'Undo'; Created = $created; Items = @(); UndoneItems = @() } -Path (Join-Path $d 'session.json') }
+    & $mk '20261025-023000-aaa1' '2026-10-25T02:30:00.0000000+03:00'   # 23:30 UTC
+    & $mk '20261025-021000-aaa2' '2026-10-25T02:10:00.0000000+02:00'   # 00:10 UTC, later
+    try {
+        $order = @(Get-WinWardenSessions | Where-Object { $_.Id -like '20261025-*' } | ForEach-Object { $_.Id })
+        Assert-Equal '20261025-021000-aaa2|20261025-023000-aaa1' ($order -join '|') 'order'
+    } finally { foreach ($i in '20261025-023000-aaa1', '20261025-021000-aaa2') { Remove-Item (Join-Path $root $i) -Recurse -Force } }
+}
+Test-Case 'Revert without a snapshot reports what it left unchanged (exit code 4), Task defaults are not guessed' {
+    $cat.ById['Test.NoDef'] = [pscustomobject]@{ Id = 'Test.NoDef'; Title = 'x'; Description = 'x'; Kind = 'Tweak'; Risk = 'Safe'; Category = 'Test'; Group = 'G'; Supported = $true; Reversible = $true
+        Actions = @([pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'NoDef'; Value = 1 }) }
+    $res = @(Invoke-WinWardenRevert -Id 'Test.NoDef')
+    Assert-Equal 1 $res[0].NotReverted 'left unchanged'
+    Assert-Equal 4 (Get-WinWardenUndoExitCode -Results $res) 'exit code'
+    Assert-True ($null -eq (Get-WinWardenActionDefaultState -Action ([pscustomobject]@{ Type = 'Task'; TaskPath = '\x\'; TaskName = 'y'; State = 'Disabled' }))) 'task default guessed'
+    Assert-Equal 'Enabled' (Get-WinWardenActionDefaultState -Action ([pscustomobject]@{ Type = 'Task'; State = 'Disabled'; Default = 'Enabled' })).State 'documented task default'
+}
+Test-Case 'unknown session id and a non-repair id are usage errors (exit code 2)' {
+    foreach ($c in @({ Get-WinWardenSession -Id '20260101-000000-abcd' }, { Invoke-WinWardenRepair -Id 'Privacy.AdvertisingId' })) {
+        $caught = $null; try { & $c | Out-Null } catch { $caught = $_ }
+        Assert-True ($caught -and (Get-WinWardenUsageError -Exception $caught.Exception)) "not a usage error: $c"
+    }
+}
+
 if (-not $SkipBuild) {
     Write-Host "`nBuild" -ForegroundColor Cyan
     $dist = Join-Path $env:WinWarden_DATA 'dist'

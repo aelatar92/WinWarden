@@ -40,7 +40,9 @@ function Invoke-WinWardenFirewallRuleApply {
 
 function Restore-WinWardenFirewallRuleState {
     param([Parameter(Mandatory)]$Action, [Parameter(Mandatory)]$State, [string]$UserRoot)
-    if (-not $State.Exists) { Remove-NetFirewallRule -DisplayName (Get-WinWardenFirewallRuleName $Action) -ErrorAction SilentlyContinue }
+    if ($State.Exists) { return }
+    $r = @(Get-NetFirewallRule -DisplayName (Get-WinWardenFirewallRuleName $Action) -ErrorAction SilentlyContinue)
+    if ($r.Count) { $r | Remove-NetFirewallRule -ErrorAction Stop }
 }
 function Get-WinWardenFirewallRuleDescription {
     param($Action)
@@ -78,8 +80,14 @@ function Invoke-WinWardenFirewallGroupApply {
 
 function Restore-WinWardenFirewallGroupState {
     param([Parameter(Mandatory)]$Action, [Parameter(Mandatory)]$State, [string]$UserRoot)
+    $missing = @()
     foreach ($r in @($State.Rules)) {
-        Set-NetFirewallRule -Name $r.Name -Enabled $r.Enabled -Action $r.Action -ErrorAction SilentlyContinue
+        if (-not (Get-NetFirewallRule -Name $r.Name -ErrorAction SilentlyContinue)) { $missing += $r.Name; continue }
+        Set-NetFirewallRule -Name $r.Name -Enabled $r.Enabled -Action $r.Action -ErrorAction Stop
+    }
+    if ($missing.Count) {
+        Write-WinWardenLog -Component 'Firewall' -Level WARN -Message "Firewall group '$($Action.Group)': $($missing.Count) rule(s) no longer exist and were not restored."
+        return 'NotReverted'
     }
 }
 function Get-WinWardenFirewallGroupDescription { param($Action) @{ Target = "Firewall group '$($Action.Group)'"; New = "$($Action.Action)" } }
@@ -154,10 +162,16 @@ function Invoke-WinWardenDnsApply {
 
 function Restore-WinWardenDnsState {
     param([Parameter(Mandatory)]$Action, [Parameter(Mandatory)]$State, [string]$UserRoot)
+    $missing = @()
+    $all = @(Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue)
     foreach ($a in @($State.Adapters)) {
-        $servers = @($a.V4) + @($a.V6) | Where-Object { $_ }
-        if ($servers.Count -eq 0) { Set-DnsClientServerAddress -InterfaceIndex $a.Index -ResetServerAddresses -ErrorAction SilentlyContinue }
-        else { Set-DnsClientServerAddress -InterfaceIndex $a.Index -ServerAddresses $servers -ErrorAction SilentlyContinue }
+        # Found by its GUID: the interface index can change (driver update, adapter replaced).
+        $ad = if ($a.Guid) { @($all | Where-Object { [string]$_.InterfaceGuid -eq [string]$a.Guid })[0] } else { @($all | Where-Object { $_.ifIndex -eq $a.Index })[0] }
+        if (-not $ad) { $missing += [string]$a.Alias; continue }
+        # Reset both families first, then put back the servers that were set: a family that was on DHCP returns to DHCP.
+        Set-DnsClientServerAddress -InterfaceIndex $ad.ifIndex -ResetServerAddresses -ErrorAction Stop
+        $servers = @(@($a.V4) + @($a.V6) | Where-Object { $_ })
+        if ($servers.Count) { Set-DnsClientServerAddress -InterfaceIndex $ad.ifIndex -ServerAddresses $servers -ErrorAction Stop }
     }
     # Remove DoH registrations this tool added (those that did not exist before).
     if ($Action.DohTemplate -and (Get-Command Remove-DnsClientDohServerAddress -ErrorAction SilentlyContinue)) {
@@ -166,6 +180,10 @@ function Restore-WinWardenDnsState {
         }
     }
     Clear-DnsClientCache -ErrorAction SilentlyContinue
+    if ($missing.Count) {
+        Write-WinWardenLog -Component 'DNS' -Level WARN -Message "DNS not restored for adapter(s) that no longer exist: $($missing -join ', ')."
+        return 'NotReverted'
+    }
 }
 
 function Get-WinWardenDnsDescription { param($Action) @{ Target = 'DNS servers (connected adapters)'; New = "$($Action.Provider): $(@($Action.IPv4) -join ', ')" } }
@@ -197,7 +215,12 @@ function Invoke-WinWardenFirewallRuleStateApply {
 }
 function Restore-WinWardenFirewallRuleStateState {
     param([Parameter(Mandatory)]$Action, [Parameter(Mandatory)]$State, [string]$UserRoot)
-    if ($State.Exists) { Set-NetFirewallRule -Name $Action.Name -Enabled $(if ($State.Enabled) { 'True' } else { 'False' }) -ErrorAction SilentlyContinue }
+    if (-not $State.Exists) { return }
+    if (-not (Get-NetFirewallRule -Name $Action.Name -ErrorAction SilentlyContinue)) {
+        Write-WinWardenLog -Component 'Firewall' -Level WARN -Message "Firewall rule '$($Action.DisplayName)' no longer exists and was not restored."
+        return 'NotReverted'
+    }
+    Set-NetFirewallRule -Name $Action.Name -Enabled $(if ($State.Enabled) { 'True' } else { 'False' }) -ErrorAction Stop
 }
 function Get-WinWardenFirewallRuleStateDescription { param($Action) @{ Target = "Firewall rule '$($Action.DisplayName)'"; New = $(if ($Action.Enabled) { 'enabled' } else { 'disabled' }) } }
 function Format-WinWardenFirewallRuleStateState { param($State) if (-not $State.Exists) { '(absent)' } elseif ($State.Enabled) { 'enabled' } else { 'disabled' } }

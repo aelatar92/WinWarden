@@ -1216,8 +1216,15 @@ function Register-WinWardenEvents {
             Start-WinWardenJob -Title 'Restoring original state' -Work { Undo-WinWardenAll } -OnDone {
                 param($r, $err)
                 $res = @($r)
-                $failed = @($res | Where-Object { $_.Failed }).Count
-                Show-WinWardenMessage -Text "Undid $($res.Count) session(s)$(if ($failed) { "; $failed had failures - see Logs" } else { '' })." -Icon $(if ($failed) { 'Warning' } else { 'Information' }) | Out-Null
+                $failed = @($res | Where-Object { $_.Failed -or $_.Status -eq 'Failed' }).Count
+                $skipped = @($res | Where-Object { $_.Status -eq 'Skipped' }).Count
+                $kept = @($res | Where-Object { $_.NotReverted }).Count
+                $txt = "Undid $(@($res | Where-Object { $_.Status -like 'Completed*' }).Count) of $($res.Count) session(s)." +
+                    $(if ($failed) { "`n$failed had failures: their changes are still in effect (see Logs), undo them again once the cause is fixed." } else { '' }) +
+                    $(if ($skipped) { "`n$skipped older session(s) were skipped because they changed the same settings." } else { '' }) +
+                    $(if ($kept) { "`n$kept session(s) left changes in place that cannot be reverted (e.g. removed apps)." } else { '' })
+                if ($err) { $txt += "`n$err" }
+                Show-WinWardenMessage -Text $txt -Icon $(if ($failed -or $skipped) { 'Warning' } else { 'Information' }) | Out-Null
                 Update-WinWardenHistory; Start-WinWardenAuditJob
             }
         })

@@ -290,16 +290,59 @@ function ConvertTo-WinWardenJson {
     return ($InputObject | ConvertTo-Json -Depth $Depth)
 }
 
+function Write-WinWardenFileAtomic {
+    <#
+        Writes a file so that a crash or power cut leaves either the old or the new content, never a cut-off file:
+        the text goes to a temporary file in the same folder, is flushed to disk, then replaces the target in one step.
+        Snapshots and session files depend on this: a truncated snapshot.json would lose every undo of its session.
+    #>
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    $tmp = '{0}.tmp-{1}' -f $Path, [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($Text)
+    $fs = [IO.File]::Open($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Dispose() }
+    try {
+        # [NullString]::Value: PowerShell passes $null to a .NET string parameter as '' ("path is empty").
+        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp, $Path, [NullString]::Value) } else { [IO.File]::Move($tmp, $Path) }
+    } catch {
+        # Never fall back to overwriting in place: that is exactly the cut-off file this function prevents.
+        # The old file is still intact, and the error reaches the caller before anything else is changed.
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        throw "Could not save $Path : $($_.Exception.Message)"
+    }
+}
+
 function Save-WinWardenJson {
     param([Parameter(Mandatory)]$InputObject, [Parameter(Mandatory)][string]$Path, [int]$Depth = 12)
     $dir = Split-Path -Parent $Path
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    [IO.File]::WriteAllText($Path, (ConvertTo-WinWardenJson -InputObject $InputObject -Depth $Depth), (New-Object Text.UTF8Encoding($false)))
+    $json = ConvertTo-WinWardenJson -InputObject $InputObject -Depth $Depth
+    if ($null -eq $json) { $json = '[]' }   # an empty array gives no output at all
+    Write-WinWardenFileAtomic -Path $Path -Text ([string]$json)
 }
+
+# PowerShell 7 turns ISO-looking strings into DateTime when reading JSON (and [string] then formats them with the
+# current culture). 7.5+ can keep them as text; older versions are covered by the Text64 copies in snapshots.
+$script:WinWardenJsonDateKind = (Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')
 
 function Read-WinWardenJson {
     param([Parameter(Mandatory)][string]$Path)
-    return ([IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8) | ConvertFrom-Json)
+    $text = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    if ($script:WinWardenJsonDateKind) { return ($text | ConvertFrom-Json -DateKind String) }
+    return ($text | ConvertFrom-Json)
+}
+
+function ConvertTo-WinWardenUtcTime {
+    <#
+        A stored time ('o' format with offset, or a DateTime from PowerShell 7's JSON reader) as UTC, so sessions sort
+        by the real moment: on Windows PowerShell 5.1 the text sorts wrongly across a daylight-saving change.
+    #>
+    param($Value)
+    if ($Value -is [datetime]) { return $Value.ToUniversalTime() }
+    if ($Value -is [DateTimeOffset]) { return $Value.UtcDateTime }
+    $d = [DateTimeOffset]::MinValue
+    if ([DateTimeOffset]::TryParse([string]$Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeLocal, [ref]$d)) { return $d.UtcDateTime }
+    return [datetime]::MinValue
 }
 
 function Test-WinWardenSamePath {

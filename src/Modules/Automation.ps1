@@ -74,7 +74,7 @@ function Get-WinWardenActiveItems {
         re-apply after upgrades must not apply something the user stopped or that did not work.
     #>
     $active = New-Object System.Collections.Generic.HashSet[string]
-    foreach ($s in (Get-WinWardenSessions | Sort-Object { [datetime]$_.Created })) {
+    foreach ($s in (Get-WinWardenSessions | Sort-Object { ConvertTo-WinWardenUtcTime $_.Created })) {
         if ($s.Mode -eq 'Apply' -and $s.Status -ne 'RolledBack') {
             $done = if ($s.Summary -and $null -ne $s.Summary.Results) { @(@($s.Summary.Results) | Where-Object { $_.Result -eq 'OK' } | ForEach-Object { $_.Id }) } else { @() }
             foreach ($i in @($s.Items)) {
@@ -82,7 +82,11 @@ function Get-WinWardenActiveItems {
                 elseif ($i -in $done) { [void]$active.Add($i) }
             }
         }
-        if ($s.Mode -eq 'Revert') { foreach ($i in @($s.Items)) { [void]$active.Remove($i) } }
+        if ($s.Mode -eq 'Revert') {
+            # Items whose revert failed are still in effect.
+            $notReverted = if ($s.Summary -and $s.Summary.PSObject.Properties['FailedItems']) { @($s.Summary.FailedItems) } else { @() }
+            foreach ($i in @($s.Items)) { if ($i -notin $notReverted) { [void]$active.Remove($i) } }
+        }
     }
     return [string[]]@($active | ForEach-Object { $_ })
 }

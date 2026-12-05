@@ -85,7 +85,7 @@ function Invoke-WinWardenFleet {
                 [pscustomobject]@{ Exit = $LASTEXITCODE; Output = ($out -join "`n") }
             }
             $row.ExitCode = $r.Exit
-            $row.Status = switch ($r.Exit) { 0 { 'OK' } 1 { 'Completed with errors' } 2 { 'Blocked' } 3 { 'OK - restart needed' } default { "Exit $($r.Exit)" } }
+            $row.Status = switch ($r.Exit) { 0 { 'OK' } 1 { 'Completed with errors' } 2 { 'Blocked' } 3 { 'OK - restart needed' } 4 { 'OK - some changes kept' } default { "Exit $($r.Exit)" } }
             if ($Mode -eq 'Audit') {
                 $json = ($r.Output -split "`n" | Where-Object { $_ -match '^\s*\{.*"Score"' } | Select-Object -Last 1)
                 if ($json) { $j = $json | ConvertFrom-Json; $row.Score = $j.Score; $row.Applied = "$($j.Applied)/$($j.Total)" }

@@ -59,26 +59,26 @@ function Get-WinWardenUserTargets {
         or $null for the current user.
     #>
     param([string]$Target = 'Current')
-    if (-not $Target -or $Target -eq 'Current') { return @([pscustomobject]@{ Name = $env:USERNAME; Root = $null }) }
+    if (-not $Target -or $Target -eq 'Current') { return @([pscustomobject]@{ Name = $env:USERNAME; Root = $null; Sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }) }
 
     $defaultDat = Join-Path $env:SystemDrive 'Users\Default\NTUSER.DAT'
     if ($Target -eq 'Default') {
-        return @([pscustomobject]@{ Name = 'Default'; Root = (Mount-WinWardenHive -Name 'Default' -DatFile $defaultDat) })
+        return @([pscustomobject]@{ Name = 'Default'; Root = (Mount-WinWardenHive -Name 'Default' -DatFile $defaultDat); Sid = 'Default' })
     }
     if ($Target -eq 'AllUsers') {
         $targets = foreach ($p in Get-WinWardenProfiles) {
-            if ($p.Loaded) { [pscustomobject]@{ Name = $p.UserName; Root = "HKEY_USERS\$($p.Sid)" } }
-            else { [pscustomobject]@{ Name = $p.UserName; Root = (Mount-WinWardenHive -Name $p.UserName -DatFile (Join-Path $p.Path 'NTUSER.DAT')) } }
+            if ($p.Loaded) { [pscustomobject]@{ Name = $p.UserName; Root = "HKEY_USERS\$($p.Sid)"; Sid = $p.Sid } }
+            else { [pscustomobject]@{ Name = $p.UserName; Root = (Mount-WinWardenHive -Name $p.UserName -DatFile (Join-Path $p.Path 'NTUSER.DAT')); Sid = $p.Sid } }
         }
-        $targets = @($targets) + [pscustomobject]@{ Name = 'Default'; Root = (Mount-WinWardenHive -Name 'Default' -DatFile $defaultDat) }
+        $targets = @($targets) + [pscustomobject]@{ Name = 'Default'; Root = (Mount-WinWardenHive -Name 'Default' -DatFile $defaultDat); Sid = 'Default' }
         return $targets
     }
     if ($Target -like 'User:*') {
         $name = $Target.Substring(5)
         $p = Get-WinWardenProfiles | Where-Object { $_.UserName -eq $name } | Select-Object -First 1
         if (-not $p) { throw "User profile '$name' not found." }
-        if ($p.Loaded) { return @([pscustomobject]@{ Name = $p.UserName; Root = "HKEY_USERS\$($p.Sid)" }) }
-        return @([pscustomobject]@{ Name = $p.UserName; Root = (Mount-WinWardenHive -Name $p.UserName -DatFile (Join-Path $p.Path 'NTUSER.DAT')) })
+        if ($p.Loaded) { return @([pscustomobject]@{ Name = $p.UserName; Root = "HKEY_USERS\$($p.Sid)"; Sid = $p.Sid }) }
+        return @([pscustomobject]@{ Name = $p.UserName; Root = (Mount-WinWardenHive -Name $p.UserName -DatFile (Join-Path $p.Path 'NTUSER.DAT')); Sid = $p.Sid })
     }
     throw "Invalid target '$Target'. Use Current, User:<name>, AllUsers or Default."
 }

@@ -44,8 +44,23 @@ function Get-WinWardenRegistryState {
         if ($kind -eq 'Binary') { $raw = [Convert]::ToBase64String([byte[]]$raw) }
         if ($kind -eq 'DWord') { $raw = [uint32]([BitConverter]::ToUInt32([BitConverter]::GetBytes([int32]$raw), 0)) }
         $state.ValueExists = $true; $state.Kind = $kind; $state.Value = $raw
+        # Text is also kept base64-encoded: PowerShell 7 reads ISO-date-like JSON strings back as DateTime, which
+        # would change e.g. '2026-12-05T10:00:00Z' into a culture-formatted date on undo.
+        if ($kind -in 'String', 'ExpandString') { $state.Text64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$raw)) }
+        if ($kind -eq 'MultiString') { $state.Multi64 = @(@($raw) | ForEach-Object { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$_)) }) }
     }
     if ($key) { $key.Close() }
+    else {
+        # How many keys of the path are missing: undo removes the empty ones this change created, not only the last.
+        $depth = 0; $p = $path
+        while ($depth -lt 32 -and -not (Test-Path -LiteralPath $p)) {
+            $depth++
+            $i = $p.LastIndexOf('\')
+            if ($i -le 'Registry::'.Length) { break }
+            $p = $p.Substring(0, $i)
+        }
+        $state.MissingDepth = $depth
+    }
     return [pscustomobject]$state
 }
 
@@ -74,27 +89,56 @@ function Invoke-WinWardenRegistryApply {
     param([Parameter(Mandatory)]$Action, [string]$UserRoot)
     $path = ConvertTo-WinWardenRegistryPath -Path $Action.Path -UserRoot $UserRoot
     if ($Action.Delete) {
-        if (Test-Path -LiteralPath $path) { Remove-ItemProperty -LiteralPath $path -Name $Action.Name -ErrorAction SilentlyContinue }
+        if (Test-WinWardenRegistryValueExists -ProviderPath $path -Name $Action.Name) { Remove-ItemProperty -LiteralPath $path -Name $Action.Name -ErrorAction Stop }
         return
     }
     $kind = if ($Action.Kind) { $Action.Kind } else { 'DWord' }
     Set-WinWardenRegistryValue -ProviderPath $path -Name $Action.Name -Kind $kind -Value $Action.Value
 }
 
+function Test-WinWardenRegistryValueExists {
+    param([string]$ProviderPath, [string]$Name)
+    $k = Get-WinWardenRegKey -ProviderPath $ProviderPath
+    if (-not $k) { return $false }
+    try { return ($k.GetValueNames() -contains $Name) } finally { $k.Close() }
+}
+
 function Restore-WinWardenRegistryState {
-    <# Puts the value back exactly as captured; removes keys this tool created if they are now empty. #>
+    <#
+        Puts the value back exactly as captured; removes the keys this change created if they are empty again.
+        Errors are not hidden: a value that cannot be written or removed fails the step, so the item stays in History.
+    #>
     param([Parameter(Mandatory)]$Action, [Parameter(Mandatory)]$State, [string]$UserRoot)
-    $path = $State.Path
+    $path = [string]$State.Path
+    # Another user's hive that is not loaded: writing there would fail or create nothing, and was reported as restored.
+    if ($path -match '^Registry::HKEY_USERS\\([^\\]+)\\' -and -not (Test-Path -LiteralPath "Registry::HKEY_USERS\$($Matches[1])")) {
+        throw "The registry of user hive '$($Matches[1])' is not loaded, so $($Action.Name) could not be restored."
+    }
     if ($State.ValueExists) {
-        Set-WinWardenRegistryValue -ProviderPath $path -Name $Action.Name -Kind $State.Kind -Value $State.Value
+        $value = $State.Value
+        if ($State.PSObject.Properties['Text64'] -and $null -ne $State.Text64) {
+            $value = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$State.Text64))
+        } elseif ($State.PSObject.Properties['Multi64'] -and $null -ne $State.Multi64) {
+            $value = [string[]]@(@($State.Multi64) | ForEach-Object { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$_)) })
+        }
+        Set-WinWardenRegistryValue -ProviderPath $path -Name $Action.Name -Kind $State.Kind -Value $value
         return
     }
-    if (Test-Path -LiteralPath $path) {
-        Remove-ItemProperty -LiteralPath $path -Name $Action.Name -ErrorAction SilentlyContinue
-        if (-not $State.KeyExists) {
-            $k = Get-WinWardenRegKey -ProviderPath $path
-            if ($k -and $k.ValueCount -eq 0 -and $k.SubKeyCount -eq 0) { $k.Close(); Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
-            elseif ($k) { $k.Close() }
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    if (Test-WinWardenRegistryValueExists -ProviderPath $path -Name $Action.Name) { Remove-ItemProperty -LiteralPath $path -Name $Action.Name -ErrorAction Stop }
+    if (-not $State.KeyExists) {
+        $levels = if ($State.PSObject.Properties['MissingDepth'] -and [int]$State.MissingDepth -gt 0) { [int]$State.MissingDepth } else { 1 }
+        $cur = $path
+        for ($i = 0; $i -lt $levels; $i++) {
+            $k = Get-WinWardenRegKey -ProviderPath $cur
+            if (-not $k) { break }
+            $empty = $k.ValueCount -eq 0 -and $k.SubKeyCount -eq 0
+            $k.Close()
+            if (-not $empty) { break }
+            Remove-Item -LiteralPath $cur -Force -ErrorAction SilentlyContinue
+            $cut = $cur.LastIndexOf('\')
+            if ($cut -le 'Registry::'.Length) { break }
+            $cur = $cur.Substring(0, $cut)
         }
     }
 }

@@ -17,43 +17,69 @@
 #              'Revert' receives it as $Captured ($null when there is none, so Revert needs a default).
 #   "NoRevert": true -> Undo leaves the change in place on purpose (reported as 'not reverted').
 function Invoke-WinWardenCode {
-    param([Parameter(Mandatory)][string]$Code, $Captured)
+    <#
+        -Strict (Apply, Revert): any error inside the code stops it and fails the step. The CLI always ran this way
+        (ErrorActionPreference Stop); the GUI did not, and journaled a step whose command had failed as OK.
+    #>
+    param([Parameter(Mandatory)][string]$Code, $Captured, [switch]$Strict)
     $sb = [scriptblock]::Create("param(`$Captured)`n" + $Code)
     $global:LASTEXITCODE = 0
-    $result = & $sb $Captured
+    if ($Strict) {
+        # Errors are collected and checked here rather than with ErrorActionPreference Stop: under Stop, Windows
+        # PowerShell 5.1 turns any stderr line of a native program (netsh, powercfg...) into a terminating error.
+        # Native programs are judged by their exit code below.
+        $ErrorActionPreference = 'Continue'
+        $out = @(& $sb $Captured 2>&1)
+        $errs = @($out | Where-Object { $_ -is [Management.Automation.ErrorRecord] -and [string]$_.FullyQualifiedErrorId -notlike 'NativeCommandError*' })
+        if ($errs.Count) { throw $errs[0].Exception.Message }
+        $result = @($out | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] })
+    } else {
+        $result = & $sb $Captured
+    }
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "Command exited with code $LASTEXITCODE" }
     return $result
 }
 
 function Get-WinWardenExecState {
     param([Parameter(Mandatory)]$Action, [string]$UserRoot)
-    $captured = $null
-    if ($Action.Capture) { try { $captured = Invoke-WinWardenCode -Code $Action.Capture 2>$null } catch { $captured = $null } }
-    [pscustomobject]@{ Applied = (Test-WinWardenExecApplied -Action $Action); Captured = $captured }
+    $captured = $null; $captureFailed = $false
+    # A Capture that fails is recorded: Undo must then leave the setting alone instead of running Revert on a guess.
+    if ($Action.Capture) { try { $captured = Invoke-WinWardenCode -Code $Action.Capture 2>$null } catch { $captured = $null; $captureFailed = $true } }
+    [pscustomobject]@{ Applied = (Test-WinWardenExecApplied -Action $Action); Captured = $captured; CaptureFailed = $captureFailed }
 }
 function Test-WinWardenExecApplied {
     param([Parameter(Mandatory)]$Action, [string]$UserRoot)
     if (-not $Action.Test) { return $null }
     # Errors from status checks (e.g. DISM without elevation) mean "unknown", not a failure worth reporting.
-    try { return [bool](Invoke-WinWardenCode -Code $Action.Test 2>$null) } catch { return $null }
+    try { $r = @(Invoke-WinWardenCode -Code $Action.Test 2>$null) } catch { return $null }
+    # Several results (e.g. one per adapter) mean applied only when every one is true, not when there is any output.
+    if ($r.Count -eq 0) { return $false }
+    return (@($r | Where-Object { -not $_ }).Count -eq 0)
 }
-function Invoke-WinWardenExecApply { param([Parameter(Mandatory)]$Action, [string]$UserRoot) Invoke-WinWardenCode -Code $Action.Apply | Out-Null }
+function Invoke-WinWardenExecApply { param([Parameter(Mandatory)]$Action, [string]$UserRoot) Invoke-WinWardenCode -Code $Action.Apply -Strict | Out-Null }
 function Restore-WinWardenExecState {
     <# Returns 'NotReverted' when nothing was run; the engine reports those separately. #>
     param([Parameter(Mandatory)]$Action, [Parameter(Mandatory)]$State, [string]$UserRoot)
     $label = if ($Action.Label) { $Action.Label } else { 'command' }
     if ($Action.NoRevert) {
-        if ($Action.Revert) { Invoke-WinWardenCode -Code $Action.Revert -Captured $State.Captured | Out-Null }
+        if ($Action.Revert) { Invoke-WinWardenCode -Code $Action.Revert -Captured $State.Captured -Strict | Out-Null }
         return 'NotReverted'
     }
     # Already in place before the session: there is nothing to undo.
     if ($State.Applied -eq $true) { return }
+    if ($State.PSObject.Properties['CaptureFailed'] -and $State.CaptureFailed) {
+        Write-WinWardenLog -Component 'Undo' -Level WARN -Message "$label : the previous value could not be read before the change, so it was left as it is."
+        return 'NotReverted'
+    }
     # The state could not be read before the change: running Revert would be a guess.
     if ($null -eq $State.Applied -and $Action.Test) {
         Write-WinWardenLog -Component 'Undo' -Level WARN -Message "$label : the state before the change is unknown, so it was left as it is."
         return 'NotReverted'
     }
-    Invoke-WinWardenCode -Code $Action.Revert -Captured $State.Captured | Out-Null
+    # Already back to "not applied" (reset by Windows, or by an earlier undo attempt): nothing left to undo. Items with a
+    # Capture still run Revert, which puts back the exact previous value rather than any "not applied" value.
+    if ($Action.Test -and -not $Action.Capture -and (Test-WinWardenExecApplied -Action $Action) -eq $false) { return }
+    Invoke-WinWardenCode -Code $Action.Revert -Captured $State.Captured -Strict | Out-Null
 }
 function Get-WinWardenExecDescription { param($Action) @{ Target = $(if ($Action.Label) { $Action.Label } else { 'Command' }); New = $Action.Apply } }
 function Format-WinWardenExecState { param($State) switch ($State.Applied) { $true { 'already applied' } $false { 'not applied' } default { 'unknown' } } }
@@ -98,8 +124,9 @@ function Get-WinWardenAppxProvisioned {
 
 function Remove-WinWardenAppxPackages {
     <# Removes packages for all users and (optionally) their provisioned copies so new users do not get them. #>
-    param([string[]]$Names, [switch]$Provisioned)
+    param([string[]]$Names, [switch]$Provisioned, [switch]$ThrowOnError)
     $removed = New-Object System.Collections.Generic.List[string]
+    $errors = New-Object System.Collections.Generic.List[string]
     foreach ($p in Get-WinWardenAppxInstalled -Names $Names) {
         if ($p.NonRemovable) { Write-WinWardenLog -Component 'Appx' -Level WARN -Message "$($p.Name) is marked non-removable - skipped."; continue }
         $full = $p.PackageFullName -replace "'", "''"
@@ -109,6 +136,7 @@ function Remove-WinWardenAppxPackages {
             Write-WinWardenLog -Component 'Appx' -Level OK -Message "Removed $($p.Name)"
         } catch {
             Write-WinWardenLog -Component 'Appx' -Level ERROR -Message "Failed to remove $($p.Name): $($_.Exception.Message)"
+            $errors.Add("$($p.Name): $($_.Exception.Message)")
         }
     }
     if ($Provisioned) {
@@ -122,6 +150,8 @@ function Remove-WinWardenAppxPackages {
             }
         }
     }
+    # As a catalog step, a package that could not be removed fails the step (it was reported OK before).
+    if ($ThrowOnError -and $errors.Count) { throw "Could not remove $($errors -join '; ')" }
     return @($removed | Select-Object -Unique)
 }
 
@@ -135,12 +165,18 @@ function Test-WinWardenAppxRemoveApplied {
 }
 function Invoke-WinWardenAppxRemoveApply {
     param([Parameter(Mandatory)]$Action, [string]$UserRoot)
-    Remove-WinWardenAppxPackages -Names @($Action.Packages) -Provisioned:([bool]$Action.Provisioned) | Out-Null
+    Remove-WinWardenAppxPackages -Names @($Action.Packages) -Provisioned:([bool]$Action.Provisioned) -ThrowOnError | Out-Null
 }
 function Restore-WinWardenAppxRemoveState {
     param([Parameter(Mandatory)]$Action, [Parameter(Mandatory)]$State, [string]$UserRoot)
-    if (@($State.Installed).Count -gt 0) {
-        Write-WinWardenLog -Component 'Appx' -Level WARN -Message ("App removal cannot be undone automatically. Reinstall from the Microsoft Store: " + (@($State.Installed) -join ', '))
+    $was = @(@($State.Installed) | Where-Object { $_ })
+    if (-not $was.Count) { return }
+    $now = @(Get-WinWardenAppxInstalled -Names $was | ForEach-Object { $_.Name })
+    $gone = @($was | Where-Object { $_ -notin $now })
+    if ($gone.Count) {
+        # Reported as 'left in place', not as restored: the apps are gone.
+        Write-WinWardenLog -Component 'Appx' -Level WARN -Message ("App removal cannot be undone automatically. Reinstall from the Microsoft Store: " + ($gone -join ', '))
+        return 'NotReverted'
     }
 }
 function Get-WinWardenAppxRemoveDescription { param($Action) @{ Target = "Apps: $(@($Action.Packages) -join ', ')"; New = 'removed' } }

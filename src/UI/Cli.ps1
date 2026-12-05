@@ -2,10 +2,20 @@
     UI/Cli.ps1 : command-line front end (parameters, silent mode, config files).
 
     Exit codes: 0 success | 1 completed with errors | 2 blocked (preflight, invalid usage, risk not accepted)
-                3 success, restart required
+                3 success, restart required | 4 undo/revert finished, but some changes were left in place on purpose
+                (not reversible, e.g. removed apps, or no safe default to go back to)
 #>
 
-$script:WinWardenExit = @{ OK = 0; Errors = 1; Blocked = 2; Reboot = 3 }
+$script:WinWardenExit = @{ OK = 0; Errors = 1; Blocked = 2; Reboot = 3; Kept = 4 }
+
+function Get-WinWardenUndoExitCode {
+    <# Exit code for Undo / Undo all / Revert results: 1 when anything failed or was skipped, 4 when changes were kept. #>
+    param([object[]]$Results)
+    $r = @($Results | Where-Object { $_ })
+    if (@($r | Where-Object { $_.Failed -or $_.Status -in 'Failed', 'Skipped' }).Count) { return $script:WinWardenExit.Errors }
+    if (@($r | Where-Object { $_.NotReverted }).Count) { return $script:WinWardenExit.Kept }
+    return $script:WinWardenExit.OK
+}
 
 function Show-WinWardenHelp {
     @"
@@ -163,8 +173,8 @@ function Invoke-WinWardenCli {
         Write-WinWardenTable -Rows $plan -Property Id, Profile, Created, Remaining
         if (-not $P.Silent) { $a = Read-Host 'Restore the original state? (y/n)'; if ($a -notmatch '^[Yy]') { return 2 } }
         $r = @(Undo-WinWardenAll)
-        Write-WinWardenTable -Rows $r -Property Session, Status, Restored, Failed
-        if (@($r | Where-Object { $_.Failed }).Count) { return 1 } else { return 0 }
+        Write-WinWardenTable -Rows $r -Property Session, Status, Restored, Failed, NotReverted, Detail
+        return (Get-WinWardenUndoExitCode -Results $r)
     }
 
     if ($P.List) {
@@ -297,7 +307,8 @@ function Invoke-WinWardenCli {
             $force = $true
         } elseif (-not $P.Silent) { $a = Read-Host "Undo session $($P.Session)? (y/n)"; if ($a -notmatch '^[Yy]') { return 2 } }
         $r = Undo-WinWardenSession -SessionId $P.Session -Force:$force
-        if ($r -and $r.Failed) { return 1 } else { return 0 }
+        if ($r) { Write-Host "Undo $($r.Status): restored $($r.Restored), failed $($r.Failed), left in place $($r.NotReverted)." }
+        return (Get-WinWardenUndoExitCode -Results @($r))
     }
 
     if ($P.Revert) {
@@ -318,8 +329,8 @@ function Invoke-WinWardenCli {
         if ($P.DryRun) { return 0 }
         if (-not $P.Silent) { $a = Read-Host 'Revert these items? (y/n)'; if ($a -notmatch '^[Yy]') { return 2 } }
         $res = @(Invoke-WinWardenRevert -Id $ids -Target (Get-WinWardenTargetFromParams -P $P) -Force:([bool]$P.Force))
-        if (@($res | Where-Object { $_.Failed }).Count) { return 1 }
-        return 0
+        Write-WinWardenTable -Rows $res -Property SessionId, Status, Restored, Failed, NotReverted
+        return (Get-WinWardenUndoExitCode -Results $res)
     }
 
     if ($P.Repair) {

@@ -171,7 +171,9 @@ Options:
 - `-Silent`: no prompts. Moderate and Advanced items additionally need `-AcceptRisk`.
 
 **Exit codes:** `0` success · `1` completed with errors · `2` blocked (preflight, risk not accepted, or invalid usage
-such as an unknown profile or item id or a missing or damaged config file) · `3` success, restart required.
+such as an unknown profile, item or session id or a missing or damaged config file) · `3` success, restart required ·
+`4` undo/revert finished but left some changes in place on purpose (not reversible, such as removed apps, or no safe
+default to return to).
 
 ## Safety model
 

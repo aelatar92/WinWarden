@@ -80,22 +80,39 @@ function Get-WinWardenSessions {
             catch { Write-WinWardenLog -Component 'History' -Level WARN -Message "Session $($d.Name) is unreadable and was skipped: $($_.Exception.Message)" }
         }
     }
-    return @($out | Sort-Object Created -Descending)
+    return @($out | Sort-Object { ConvertTo-WinWardenUtcTime $_.Created } -Descending)
 }
 
 function Get-WinWardenSession {
     param([Parameter(Mandatory)][string]$Id)
     $dir = Join-Path (Get-WinWardenDataPath -Child Sessions) $Id
     $f = Join-Path $dir 'session.json'
-    if ($Id -notmatch '^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$' -or -not (Test-Path -LiteralPath $f)) { throw "Session '$Id' not found." }
+    if ($Id -notmatch '^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$' -or -not (Test-Path -LiteralPath $f)) { throw (New-WinWardenUsageError "Session '$Id' not found (see -Sessions).") }
     if (-not (Test-WinWardenSessionTrusted -Dir $dir)) { throw "Session '$Id' is not trusted (its files were not written by WinWarden running as administrator)." }
     $meta = Read-WinWardenJson -Path $f
     $snapFile = Join-Path $dir 'snapshot.json'
     $snap = @()
-    if (Test-Path -LiteralPath $snapFile) { $snap = @(Read-WinWardenJson -Path $snapFile) }
+    if (Test-Path -LiteralPath $snapFile) {
+        # A damaged snapshot is an error, never an empty one: treating it as empty would mark the session undone.
+        # (No file at all means no step started; an empty or cut-off file means the write was interrupted.)
+        $why = $null
+        try {
+            if ([string]::IsNullOrWhiteSpace([IO.File]::ReadAllText($snapFile))) { $why = 'the file is empty' }
+            else { $snap = @(Read-WinWardenJson -Path $snapFile) }
+        } catch { $why = $_.Exception.Message }
+        if ($why) { throw "The snapshot of session $Id is damaged and cannot be used to undo it ($why). Nothing was changed." }
+    }
     $journal = @()
     $jf = Join-Path $dir 'journal.jsonl'
-    if (Test-Path -LiteralPath $jf) { $journal = @(Get-Content -LiteralPath $jf -Encoding UTF8 | ForEach-Object { $_ | ConvertFrom-Json }) }
+    if (Test-Path -LiteralPath $jf) {
+        # The journal is a log: a line cut off by a crash or power cut is skipped, it must not block undo.
+        $bad = 0
+        $journal = @(foreach ($l in Get-Content -LiteralPath $jf -Encoding UTF8) {
+                if ([string]::IsNullOrWhiteSpace($l)) { continue }
+                try { $l | ConvertFrom-Json -ErrorAction Stop } catch { $bad++ }
+            })
+        if ($bad) { Write-WinWardenLog -Component 'History' -Level WARN -Message "Session ${Id}: $bad damaged journal line(s) skipped (an interrupted run). Undo uses the snapshot, not the journal." }
+    }
     return [pscustomobject]@{ Id = $Id; Dir = $dir; Meta = $meta; Snapshot = $snap; Journal = $journal }
 }
 
@@ -116,7 +133,8 @@ function Find-WinWardenSnapshotForItem {
         if ($s.Mode -ne 'Apply' -or $ItemId -notin @($s.Items) -or $ItemId -in @($s.UndoneItems)) { continue }
         $snapFile = Join-Path $s.Dir 'snapshot.json'
         if (-not (Test-Path -LiteralPath $snapFile) -or -not (Test-WinWardenSessionTrusted -Dir $s.Dir)) { continue }
-        $entries = @(Read-WinWardenJson -Path $snapFile | Where-Object { $_.ItemId -eq $ItemId })
+        # A damaged newest snapshot stops the search: an older one (or a guessed default) would restore stale values.
+        $entries = @((Get-WinWardenSession -Id $s.Id).Snapshot | Where-Object { $_.ItemId -eq $ItemId })
         if ($entries.Count) { return [pscustomobject]@{ SessionId = $s.Id; Entries = $entries } }
     }
     return $null

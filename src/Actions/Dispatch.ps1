@@ -45,7 +45,11 @@ function Get-WinWardenActionDefaultState {
             if ($Action.Default) { return [pscustomobject]@{ Exists = $true; StartupType = $Action.Default } }
             return $null
         }
-        'Task' { return [pscustomobject]@{ Exists = $true; State = 'Enabled' } }
+        'Task' {
+            # Only a documented default: some tasks ship disabled, so 'Enabled' would be a guess.
+            if ($Action.Default) { return [pscustomobject]@{ Exists = $true; State = [string]$Action.Default } }
+            return $null
+        }
         default { return $null }
     }
 }
