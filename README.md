@@ -25,7 +25,7 @@ with a modern GUI, a full command line, and **real, snapshot-based undo for ever
 ## Contents
 - [Why WinWarden](#why-winwarden)
 - [Features](#features)
-- [New in 1.1](#new-in-11) (up to 1.1.3)
+- [New in 1.1](#new-in-11) (up to 1.1.4)
 - [Quick start](#quick-start)
 - [Command line](#command-line)
 - [Safety model](#safety-model)
@@ -115,6 +115,9 @@ hard-coded default values that may not match what *your* PC had. WinWarden takes
 - **1.1.3:** verified in a Hyper-V virtual machine: Fleet with Drift guard no longer fails on the remote PC, Disk
   Cleanup no longer hangs, invalid input exits with code `2` and one clear line, *Remove PowerShell 2.0* is detected
   correctly on 24H2 and later.
+- **1.1.4:** a second full code review: undo and rollback report exactly what was restored, safer data-folder
+  permissions, the shredder refuses hard-linked files, the updater never downgrades, Wi-Fi status works in every
+  Windows language, and damaged Group Policy files are never overwritten.
 
 ## Quick start
 

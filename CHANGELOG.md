@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.1.4 - second full code review
+
+A second review of the whole code base, with every fix covered by a regression test (PowerShell 5.1 and 7).
+Nothing here changes what a tweak does; it changes how exactly WinWarden undoes it, reports it and protects its files.
+
+### Undo and rollback
+- **Undo only reports an item as restored when every step worked.** A step that fails during a rollback is now
+  reported as *RollbackIncomplete* instead of *RolledBack*; Undo All continues with independent sessions and stops
+  on a session it cannot read.
+- **Snapshots and sessions are written atomically** (temporary file in the same folder, then replace). A truncated
+  journal line is skipped; a damaged snapshot is reported instead of being treated as empty.
+- **Registry text that looks like a date is kept exactly** (it used to come back reformatted in PowerShell 7), and
+  sessions are ordered in UTC so daylight saving time cannot reorder them.
+- **New exit code `4`**: undo finished, but some changes stay on purpose (removed apps, or no safe default).
+- **Undo without a snapshot no longer turns off LSA protection or Memory integrity**, and SMB signing returns to
+  "not set" instead of being written as 0.
+- **Random MAC address:** Undo restores each Wi-Fi adapter to its own previous state (it used to turn randomization
+  off on every adapter). **Process creation auditing:** Undo restores the previous success and failure flags.
+  **Metered Wi-Fi:** Undo restores the network that was changed, even when another one is connected now, and
+  nothing is changed when the current cost cannot be read.
+
+### Files and permissions
+- **Data and `bin` folders get a complete new permission list** (Administrators and SYSTEM only). Permissions added
+  before by whoever created the folder, such as *Everyone: Modify*, used to stay. Junctions are never followed or
+  trusted.
+- **The shredder refuses files that have another hard link**: overwriting one used to wipe the linked file outside
+  the selected folder. The cleaner skips paths that go through a junction and linked browser profiles.
+- **Self-update** installs the exact bytes it verified, downloads into the protected data folder instead of `%TEMP%`,
+  and never installs an older version.
+- **Network repairs stop when the network backup fails**, and the backup folder is private also without admin rights.
+- **Registry.pol (Local Group Policy)**: a damaged file is never overwritten, only the touched values change, and the
+  new file is written next to the old one and then swapped in.
+
+### Accuracy
+- **Wi-Fi status works in every Windows language**, also on PowerShell 7 (localized `netsh` text used to make it
+  read the network name as the profile name).
+- **Security audit: SMB signing** reads the effective client and server settings (Windows 11 24H2 requires signing
+  without any registry value, which was reported as "Not required").
+- **Lockdown** allows Delivery Optimization (Windows Update downloads) and allows Defender by service.
+
+### Interface
+- *Open logs folder* opens the folder in use. In the text menu, `0`, text or a very large number no longer runs the
+  last repair or leaves the menu.
+
 ## 1.1.3 - verified in a Hyper-V virtual machine
 
 Everything the Sandbox cannot cover was run in a Hyper-V VM (Windows 11 Pro 26300, Secure Boot, vTPM), each phase
