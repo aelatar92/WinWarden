@@ -1228,7 +1228,10 @@ function Register-WinWardenEvents {
                 Update-WinWardenHistory; Start-WinWardenAuditJob
             }
         })
-    $c.LogsFolder.Add_Click({ Start-Process explorer.exe (Get-WinWardenDataPath -Child Logs) })
+    $c.LogsFolder.Add_Click({
+        $directory = if ($script:WinWardenLogFile) { Split-Path -Parent $script:WinWardenLogFile } else { Get-WinWardenDataPath -Child Logs }
+        Invoke-Item -LiteralPath $directory
+    })
     $c.LogsClear.Add_Click({ $script:G.C.LogBox.Clear() })
     $c.OpenData.Add_Click({ Start-Process explorer.exe (Get-WinWardenDataPath) })
     $c.AccentBox.Add_SelectionChanged({

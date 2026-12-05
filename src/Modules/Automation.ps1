@@ -312,29 +312,56 @@ function Unregister-WinWardenDriftTask { Unregister-ScheduledTask -TaskPath '\Wi
 #endregion
 
 #region State helpers for catalog Exec items (Capture -> Revert puts back the previous value) -----------
-function Get-WinWardenWlanConnection {
-    <# Profile name and cost of the current Wi-Fi connection (WinRT: same in every Windows language), or $null. #>
+function Read-WinWardenWlanConnection {
+    <# Read the internet connection's Wi-Fi profile via WinRT. When unavailable, never guess a profile from an SSID. #>
     try {
         [void][Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType = WindowsRuntime]
         $p = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()
-        if ($p -and $p.IsWlanConnectionProfile) { return [pscustomobject]@{ Profile = [string]$p.ProfileName; Cost = [string]$p.GetConnectionCost().NetworkCostType } }
-        if ($p) { return $null }
+        if (-not $p -or -not $p.IsWlanConnectionProfile) { return $null }
+        $name = [string]$p.ProfileName
+        if ([string]::IsNullOrWhiteSpace($name)) { return $null }
+    } catch { return $null }
+
+    # An unknown cost is not evidence that the connection is unmetered.
+    $cost = $null
+    try {
+        $type = [string]$p.GetConnectionCost().NetworkCostType
+        if ($type -in 'Fixed', 'Variable', 'Unrestricted') { $cost = $type }
     } catch { }
-    # PowerShell 7 has no WinRT projection: fall back to netsh (labels are English-only there).
-    $ssid = $null; $cost = $null
-    foreach ($l in (netsh.exe wlan show interfaces)) { if ($l -match '^\s+Profile\s+:\s+(.+)$') { $ssid = $Matches[1].Trim() } }
-    if (-not $ssid) { foreach ($l in (netsh.exe wlan show interfaces)) { if ($l -match '^\s+SSID\s+:\s+(.+)$') { $ssid = $Matches[1].Trim(); break } } }
-    if (-not $ssid) { return $null }
-    foreach ($l in (netsh.exe wlan show profile name="$ssid")) { if ($l -match '^\s+Cost\s+:\s+(\w+)') { $cost = $Matches[1] } }
-    return [pscustomobject]@{ Profile = $ssid; Cost = $cost }
+    return [pscustomobject]@{ Profile = $name; Cost = $cost }
+}
+
+function Get-WinWardenWlanConnection {
+    <#
+        Profile name and cost of the current Wi-Fi connection, or $null when they cannot be identified.
+        WinRT gives the same answer in every Windows language. PowerShell 7 has no WinRT projection, so there
+        the same read-only query runs in Windows PowerShell 5.1 (instead of parsing localized netsh text).
+    #>
+    if ($PSVersionTable.PSEdition -ne 'Core') { return (Read-WinWardenWlanConnection) }
+    $body = ${function:Read-WinWardenWlanConnection}.ToString()
+    $script = "function Read-WinWardenWlanConnection {`n$body`n}`n`$r = Read-WinWardenWlanConnection; if (`$r) { `$r | ConvertTo-Json -Compress }"
+    try {
+        $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+        $json = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc 2>$null
+        $code = $LASTEXITCODE; $global:LASTEXITCODE = 0
+        if ($code -ne 0 -or -not $json) { return $null }
+        $r = ($json -join '') | ConvertFrom-Json
+        if (-not $r -or [string]::IsNullOrWhiteSpace([string]$r.Profile)) { return $null }
+        $cost = if ([string]$r.Cost -in 'Fixed', 'Variable', 'Unrestricted') { [string]$r.Cost } else { $null }
+        return [pscustomobject]@{ Profile = [string]$r.Profile; Cost = $cost }
+    } catch { $global:LASTEXITCODE = 0; return $null }
 }
 
 function Set-WinWardenWlanCost {
-    param([Parameter(Mandatory)][ValidateSet('Default', 'Unrestricted', 'Fixed', 'Variable')][string]$Cost)
-    $c = Get-WinWardenWlanConnection
-    if (-not $c) { throw 'Not connected to Wi-Fi.' }
-    $out = & netsh.exe wlan set profileparameter name="$($c.Profile)" cost=$Cost 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "netsh could not change the Wi-Fi profile '$($c.Profile)': $out" }
+    <# -ProfileName: the profile captured before a change (Undo restores that network, not whichever is connected now). #>
+    param([Parameter(Mandatory)][ValidateSet('Default', 'Unrestricted', 'Fixed', 'Variable')][string]$Cost, [string]$ProfileName)
+    if (-not $ProfileName) {
+        $c = Get-WinWardenWlanConnection
+        if (-not $c) { throw 'Could not identify the active Wi-Fi profile; nothing was changed.' }
+        $ProfileName = $c.Profile
+    }
+    $out = & netsh.exe wlan set profileparameter name="$ProfileName" cost=$Cost 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "netsh could not change the Wi-Fi profile '$ProfileName': $out" }
 }
 
 function Get-WinWardenFirewallProfileValues {

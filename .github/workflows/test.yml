@@ -19,6 +19,22 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-WinWarden.ps1
 
+  offline-regressions:
+    name: Offline regressions (${{ matrix.shell }})
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run isolated fixtures in separate processes
+        shell: pwsh
+        run: |
+          foreach ($suite in 'UIRegression', 'PolicySafety', 'NetworkStatus', 'CatalogRollback') {
+            & '${{ matrix.shell }}' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "tests/Test-$suite.ps1"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
   powershell-7:
     name: PowerShell 7 (full suite + build + dry run)
     runs-on: windows-latest
