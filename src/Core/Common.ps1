@@ -22,12 +22,73 @@ if (-not $script:WinWardenEmbedded) { $script:WinWardenEmbedded = @{} }
 $script:WinWardenTrustedOwners = @('S-1-5-32-544', 'S-1-5-18', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
 $script:WinWardenDataRootReady = $null
 
-function Protect-WinWardenFolder {
-    <# Owner = Administrators, inheritance removed: only Administrators and SYSTEM may read/write. #>
+function Test-WinWardenReparsePoint {
+    <# True for a junction, symbolic link or other reparse point (where the path really leads is decided elsewhere). #>
     param([Parameter(Mandatory)][string]$Path)
+    $i = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    return [bool]($i -and ($i.Attributes -band [IO.FileAttributes]::ReparsePoint))
+}
+
+function Remove-WinWardenTreeNoFollow {
+    <# Deletes a file or folder tree. Junctions and symbolic links inside it are removed as links, never followed. #>
+    param([Parameter(Mandatory)][string]$Path)
+    $i = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $i) { return }
+    if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        if ($i.PSIsContainer) { [IO.Directory]::Delete($i.FullName, $false) } else { [IO.File]::Delete($i.FullName) }
+        return
+    }
+    if (-not $i.PSIsContainer) { [IO.File]::SetAttributes($i.FullName, [IO.FileAttributes]::Normal); [IO.File]::Delete($i.FullName); return }
+    foreach ($c in Get-ChildItem -LiteralPath $i.FullName -Force -ErrorAction SilentlyContinue) { Remove-WinWardenTreeNoFollow -Path $c.FullName }
+    [IO.Directory]::Delete($i.FullName, $false)
+}
+
+function Get-WinWardenTreeItems {
+    <# Every file and folder under a folder; links are listed but never entered. #>
+    param([Parameter(Mandatory)][string]$Path)
+    foreach ($c in Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue) {
+        $c
+        if ($c.PSIsContainer -and -not ($c.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Get-WinWardenTreeItems -Path $c.FullName }
+    }
+}
+
+function New-WinWardenLockedAcl {
+    <#
+        A complete, protected DACL: full control for the given SIDs (default Administrators and SYSTEM) and nothing else.
+        It REPLACES the existing one: 'icacls /grant:r' only replaced the entries it named, so an 'Everyone: Modify'
+        added by whoever created the folder first survived, and that account could swap scripts run elevated.
+    #>
+    param([string[]]$Sid = @('S-1-5-32-544', 'S-1-5-18'))
+    $sec = New-Object Security.AccessControl.DirectorySecurity
+    $sec.SetAccessRuleProtection($true, $false)
+    foreach ($s in $Sid) {
+        $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $s), 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+    }
+    return $sec
+}
+
+function Reset-WinWardenChildAcl {
+    <# Everything under a locked folder inherits from it again (explicit entries removed). Links are deleted, never followed. #>
+    param([Parameter(Mandatory)][string]$Path)
+    foreach ($c in Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue) {
+        if ($c.Attributes -band [IO.FileAttributes]::ReparsePoint) { try { Remove-WinWardenTreeNoFollow -Path $c.FullName } catch { }; continue }
+        $o = & { $ErrorActionPreference = 'Continue'; & icacls.exe $c.FullName /reset /C /Q 2>&1 }
+        if ($LASTEXITCODE -ne 0) { throw "Permissions of $($c.FullName) could not be reset: $((@($o) -join ' ').Trim())" }
+        if ($c.PSIsContainer) { Reset-WinWardenChildAcl -Path $c.FullName }
+    }
+}
+
+function Protect-WinWardenFolder {
+    <# Owner = Administrators, a fresh protected DACL (Administrators and SYSTEM only), children reset to inherit it. #>
+    param([Parameter(Mandatory)][string]$Path)
+    # A junction here could point at any folder: locking it would take over that folder's permissions instead.
+    if (Test-WinWardenReparsePoint -Path $Path) { throw "Refusing to lock $Path : it is a junction or symbolic link." }
     if (-not (Test-WinWardenAdmin)) { return }   # a standard user cannot (and need not) lock its own folders
-    & takeown.exe /F $Path /A 2>&1 | Out-Null
-    & icacls.exe $Path /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q 2>&1 | Out-Null
+    & { $ErrorActionPreference = 'Continue'; & takeown.exe /F $Path /A 2>&1 | Out-Null }
+    Set-Acl -LiteralPath $Path -AclObject (New-WinWardenLockedAcl) -ErrorAction Stop
+    Reset-WinWardenChildAcl -Path $Path
+    # Checked, not assumed: scripts in here run elevated.
+    if (-not (Test-WinWardenFolderLocked -Path $Path)) { throw "$Path could not be restricted to Administrators and SYSTEM." }
 }
 
 function Get-WinWardenItemOwner {
@@ -44,6 +105,7 @@ function Test-WinWardenTrustedItem {
 function Test-WinWardenFolderLocked {
     <# The folder is owned by a trusted account and grants nothing to anyone else. #>
     param([Parameter(Mandatory)][string]$Path)
+    if (Test-WinWardenReparsePoint -Path $Path) { return $false }
     try {
         $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
         if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $script:WinWardenTrustedOwners) { return $false }
@@ -63,30 +125,32 @@ function Initialize-WinWardenDataRoot {
         never be read back as trusted input. Logs are left alone: nothing reads them as input.
     #>
     param([Parameter(Mandatory)][string]$Root)
+    if (Test-WinWardenReparsePoint -Path $Root) {
+        # A link planted where the data folder belongs: remove the link (never its target) and create the real folder.
+        Remove-WinWardenTreeNoFollow -Path $Root
+    }
     if (-not (Test-Path -LiteralPath $Root)) {
         New-Item -ItemType Directory -Path $Root -Force | Out-Null
         Protect-WinWardenFolder -Path $Root
         return
     }
     if (Test-WinWardenFolderLocked -Path $Root) { return }
+    # New DACL on the root; every child is reset to inherit it and links inside are deleted (Reset-WinWardenChildAcl).
     Protect-WinWardenFolder -Path $Root
     $removed = 0
     foreach ($child in Get-ChildItem -LiteralPath $Root -Force -ErrorAction SilentlyContinue) {
-        if ($child.PSIsContainer -and -not (Test-WinWardenTrustedItem -Path $child.FullName)) {
-            if ($child.Name -eq 'Logs') { Protect-WinWardenFolder -Path $child.FullName; continue }
-            Remove-Item -LiteralPath $child.FullName -Recurse -Force -ErrorAction SilentlyContinue; $removed++; continue
+        if ($child.Name -eq 'Logs') { continue }   # nothing reads logs as input
+        if (-not (Test-WinWardenTrustedItem -Path $child.FullName)) {
+            try { Remove-WinWardenTreeNoFollow -Path $child.FullName } catch { }
+            $removed++; continue
         }
         if ($child.PSIsContainer) {
-            # Re-apply inheritance from the now locked root, then drop anything owned by someone else.
-            & icacls.exe $child.FullName /reset /T /C /Q 2>&1 | Out-Null
-            if ($child.Name -eq 'Logs') { continue }
-            foreach ($d in Get-ChildItem -LiteralPath $child.FullName -Recurse -Force -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.Length } -Descending) {
+            foreach ($d in @(Get-WinWardenTreeItems -Path $child.FullName) | Sort-Object { $_.FullName.Length } -Descending) {
                 if ((Test-Path -LiteralPath $d.FullName) -and -not (Test-WinWardenTrustedItem -Path $d.FullName)) {
-                    Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue; $removed++
+                    try { Remove-WinWardenTreeNoFollow -Path $d.FullName } catch { }
+                    $removed++
                 }
             }
-        } elseif (-not (Test-WinWardenTrustedItem -Path $child.FullName)) {
-            Remove-Item -LiteralPath $child.FullName -Force -ErrorAction SilentlyContinue; $removed++
         }
     }
     $script:WinWardenDataRootRepaired = $removed
@@ -296,12 +360,12 @@ function Write-WinWardenFileAtomic {
         the text goes to a temporary file in the same folder, is flushed to disk, then replaces the target in one step.
         Snapshots and session files depend on this: a truncated snapshot.json would lose every undo of its session.
     #>
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    param([Parameter(Mandatory)][string]$Path, [AllowEmptyString()][string]$Text, [byte[]]$Bytes)
     $tmp = '{0}.tmp-{1}' -f $Path, [guid]::NewGuid().ToString('N').Substring(0, 8)
-    $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($Text)
-    $fs = [IO.File]::Open($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-    try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Dispose() }
+    $bytes = if ($PSBoundParameters.ContainsKey('Bytes')) { $Bytes } else { (New-Object Text.UTF8Encoding($false)).GetBytes([string]$Text) }
     try {
+        $fs = [IO.File]::Open($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Dispose() }
         # [NullString]::Value: PowerShell passes $null to a .NET string parameter as '' ("path is empty").
         if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp, $Path, [NullString]::Value) } else { [IO.File]::Move($tmp, $Path) }
     } catch {

@@ -149,8 +149,8 @@
       "Description": "File-sharing traffic must be signed, which blocks SMB relay / tampering attacks. Already the default on Windows 11 24H2.",
       "Warnings": ["File copies to some older NAS devices may become slower or fail."],
       "Actions": [
-        { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters", "Name": "RequireSecuritySignature", "Value": 1, "Default": { "Value": 0 } },
-        { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters", "Name": "RequireSecuritySignature", "Value": 1, "Default": { "Value": 0 } }
+        { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters", "Name": "RequireSecuritySignature", "Value": 1, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters", "Name": "RequireSecuritySignature", "Value": 1, "Default": { "Delete": true } }
       ] },
     { "Id": "Net.PreferIPv4", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "Privacy & Security", "RequiresReboot": true,
       "Title": "Prefer IPv4 over IPv6",

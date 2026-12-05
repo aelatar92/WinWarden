@@ -832,6 +832,102 @@ Test-Case 'unknown session id and a non-repair id are usage errors (exit code 2)
     }
 }
 
+Write-Host "`n1.1.4: permissions, links, update and backup" -ForegroundColor Cyan
+Test-Case 'the lock replaces the whole DACL (an Everyone entry added earlier does not survive)' {
+    $d = Join-Path $env:WinWarden_DATA 'acl-test'; New-Item -ItemType Directory $d -Force | Out-Null
+    & icacls.exe $d /grant '*S-1-1-0:(OI)(CI)M' /Q | Out-Null
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    Set-Acl -LiteralPath $d -AclObject (New-WinWardenLockedAcl -Sid @($me, 'S-1-5-18', 'S-1-5-32-544'))
+    $a = Get-Acl -LiteralPath $d
+    $sids = @($a.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value } | Select-Object -Unique)
+    Assert-True $a.AreAccessRulesProtected 'inheritance still on'
+    Assert-True ('S-1-1-0' -notin $sids) 'Everyone entry survived'
+    Assert-Equal 3 $sids.Count 'entries'
+    & icacls.exe $d /reset /Q | Out-Null
+}
+Test-Case 'a junction is never locked, trusted or followed when removed' {
+    $victim = Join-Path $env:WinWarden_DATA 'acl-victim'; New-Item -ItemType Directory $victim -Force | Out-Null; Set-Content (Join-Path $victim 'keep.txt') 'keep'
+    $j = Join-Path $env:WinWarden_DATA 'acl-junction'; New-Item -ItemType Junction -Path $j -Target $victim | Out-Null
+    $threw = $false; try { Protect-WinWardenFolder -Path $j } catch { $threw = $_.Exception.Message -match 'junction' }
+    Assert-True $threw 'junction locked'
+    Assert-True (-not (Test-WinWardenFolderLocked -Path $j)) 'junction reported locked'
+    $tree = Join-Path $env:WinWarden_DATA 'acl-tree'; New-Item -ItemType Directory $tree -Force | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $tree 'link') -Target $victim | Out-Null
+    Remove-WinWardenTreeNoFollow -Path $tree; Remove-WinWardenTreeNoFollow -Path $j
+    Assert-True (-not (Test-Path $tree)) 'tree left'
+    Assert-True (Test-Path (Join-Path $victim 'keep.txt')) 'file behind the junction deleted'
+}
+Test-Case 'shredder never overwrites a file that has another hard link' {
+    $keep = Join-Path $env:WinWarden_DATA 'hl-keep'; $shred = Join-Path $env:WinWarden_DATA 'hl-shred'
+    New-Item -ItemType Directory $keep, $shred -Force | Out-Null
+    Set-Content (Join-Path $keep 'important.txt') 'IMPORTANT DATA'
+    New-Item -ItemType HardLink -Path (Join-Path $shred 'link.txt') -Target (Join-Path $keep 'important.txt') | Out-Null
+    Set-Content (Join-Path $shred 'own.txt') 'mine'
+    $r = Remove-WinWardenSecureFile -Path $shred
+    Assert-Equal 1 $r.Shredded 'own file shredded'
+    Assert-True (@($r.Failed) -match 'hard link') 'hard link not reported'
+    Assert-Equal 'IMPORTANT DATA' ((Get-Content (Join-Path $keep 'important.txt') -Raw).Trim()) 'linked file damaged'
+}
+Test-Case 'cleaner skips paths that go through a junction at any level' {
+    $victim = Join-Path $env:WinWarden_DATA 'cl-victim'; New-Item -ItemType Directory (Join-Path $victim 'Cache') -Force | Out-Null
+    Set-Content (Join-Path $victim 'Cache\data.bin') 'x'
+    $ud = Join-Path $env:WinWarden_DATA 'cl-userdata'; New-Item -ItemType Directory $ud -Force | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $ud 'Default') -Target $victim | Out-Null
+    Assert-Equal 0 @(Get-WinWardenChromiumProfiles -UserData $ud).Count 'linked profile listed'
+    $via = Join-Path $ud 'Default\Cache'
+    Assert-True (Test-WinWardenPathThroughLink -Path $via) 'link on the way not seen'
+    Assert-Equal 0 @(Get-WinWardenPathFiles -Paths @($via)).Count 'files behind the link listed'
+    $null = Clear-WinWardenPaths -Paths @($via)
+    Assert-True (Test-Path (Join-Path $victim 'Cache\data.bin')) 'file behind the junction deleted'
+    [IO.Directory]::Delete((Join-Path $ud 'Default'), $false)
+}
+Test-Case "another user's shell folders are only used inside that user's profile" {
+    Assert-Equal 'C:\Users\Bob\AppData\Local' (Resolve-WinWardenUserFolder -Value 'C:\Users\Bob\AppData\Local' -ProfilePath 'C:\Users\Bob' -Default 'X') 'own folder'
+    Assert-Equal 'X' (Resolve-WinWardenUserFolder -Value 'C:\Users\Admin\AppData\Local' -ProfilePath 'C:\Users\Bob' -Default 'X') 'other profile'
+    Assert-Equal 'X' (Resolve-WinWardenUserFolder -Value 'C:\Users\Bob\..\Admin' -ProfilePath 'C:\Users\Bob' -Default 'X') 'dot-dot'
+}
+Test-Case 'update: verified bytes are returned (installed without reading the download again)' {
+    $d = Join-Path $env:WinWarden_DATA 'upd3'; New-Item -ItemType Directory $d -Force | Out-Null
+    $ps1 = Join-Path $d 'WinWarden.ps1'; Set-Content $ps1 "`$script:WinWardenCatalogHashExpected = 'X'"
+    Set-Content (Join-Path $d 'SHA256SUMS.txt') "$((Get-FileHash $ps1 -Algorithm SHA256).Hash)  WinWarden.ps1"
+    $pkg = Test-WinWardenUpdatePackage -Folder $d
+    Assert-Equal (Get-FileHash $ps1 -Algorithm SHA256).Hash $pkg.Hash 'hash'
+    Assert-Equal (Get-FileHash $ps1 -Algorithm SHA256).Hash (Get-WinWardenSha256 -Bytes $pkg.Script) 'bytes'
+}
+Test-Case 'update never installs an older release, not even with -Force' {
+    $saved = $script:WinWardenCompiledPath
+    $f = Join-Path $env:WinWarden_DATA 'old-ww.ps1'; Set-Content $f '# current'
+    function Test-WinWardenUpdate { [pscustomobject]@{ Current = '1.1.4'; Latest = '1.1.0'; Available = $false; Url = 'x'; Release = $null } }
+    try {
+        $script:WinWardenCompiledPath = $f
+        $threw = $false; try { Update-WinWarden -Force | Out-Null } catch { $threw = $_.Exception.Message -match 'older' }
+        Assert-True $threw 'downgrade accepted'
+        Assert-Equal '# current' ((Get-Content $f -Raw).Trim()) 'file changed'
+    } finally { $script:WinWardenCompiledPath = $saved; Remove-Item Function:\Test-WinWardenUpdate }
+}
+Test-Case 'a failed network backup stops the repair and closes the session as Failed' {
+    function netsh.exe { $global:LASTEXITCODE = 1; 'simulated failure' }
+    function Invoke-WinWardenRepair_TestNoop { param($Item) $script:noopRan = $true; 'ran' }
+    $cat.ById['Test.NetRepair'] = [pscustomobject]@{ Id = 'Test.NetRepair'; Title = 'x'; Description = 'x'; Kind = 'Repair'; Risk = 'Safe'; Category = 'Test'; Group = 'G'; Supported = $true; Handler = 'TestNoop'; BackupNetwork = $true }
+    $script:noopRan = $false
+    try { $r = Invoke-WinWardenRepair -Id 'Test.NetRepair' } finally { Remove-Item Function:\netsh.exe }
+    Assert-Equal 'Failed' $r.Status 'status'
+    Assert-True (-not $script:noopRan) 'repair ran without a backup'
+    Assert-Equal 'Failed' (Get-WinWardenSessions | Where-Object Id -eq $r.SessionId).Status 'stored status'
+}
+Test-Case 'Revert without a snapshot never switches LSA protection or memory integrity off' {
+    foreach ($id in 'Security.LsaProtection', 'Security.MemoryIntegrity') {
+        foreach ($a in @($cat.ById[$id].Actions)) { Assert-True ($null -eq (Get-WinWardenActionDefaultState -Action $a)) "$id has a fallback default" }
+    }
+    foreach ($a in @($cat.ById['Net.SmbSigning'].Actions)) { Assert-True ((Get-WinWardenActionDefaultState -Action $a).ValueExists -eq $false) 'SMB signing default writes a value' }
+}
+Test-Case 'Fleet refuses a config named like the deployed script; Lockdown keeps Windows Update downloads' {
+    $pcs = @('pc-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+    $threw = $false; try { Invoke-WinWardenFleet -ComputerName $pcs -Mode Apply -ConfigPath 'C:\x\WinWarden.ps1' } catch { $threw = [bool](Get-WinWardenUsageError -Exception $_.Exception) }
+    Assert-True $threw 'config named WinWarden.ps1 accepted'
+    Assert-True ($script:WinWardenLockdownServices -contains 'DoSvc') 'Delivery Optimization blocked'
+}
+
 if (-not $SkipBuild) {
     Write-Host "`nBuild" -ForegroundColor Cyan
     $dist = Join-Path $env:WinWarden_DATA 'dist'

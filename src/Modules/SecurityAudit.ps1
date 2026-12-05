@@ -160,8 +160,17 @@ function Get-WinWardenSecurityChecks {
                 if ($f.State -notlike 'Enable*') { New-WinWardenCheckResult Pass 'Not installed' } else { New-WinWardenCheckResult Fail 'SMB 1.0 is installed' }
             } },
         @{ Id = 'SmbSigning'; Category = 'Network'; Severity = 'Low'; Title = 'SMB signing required'; Fix = 'Net.SmbSigning'; Test = {
-                $v = Get-WinWardenRegValue 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters' 'RequireSecuritySignature'
-                if ($v -eq 1) { New-WinWardenCheckResult Pass 'Required' } else { New-WinWardenCheckResult Fail 'Not required' }
+                # The effective settings (client and server): Windows 11 24H2 requires signing by default without any
+                # registry value, so a missing value is not evidence that signing is off.
+                $cli = $null; $srv = $null
+                try { $cli = [bool](Get-SmbClientConfiguration -ErrorAction Stop).RequireSecuritySignature }
+                catch { $v = Get-WinWardenRegValue 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters' 'RequireSecuritySignature'; if ($null -ne $v) { $cli = ($v -eq 1) } }
+                try { $srv = [bool](Get-SmbServerConfiguration -ErrorAction Stop).RequireSecuritySignature }
+                catch { $v = Get-WinWardenRegValue 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'RequireSecuritySignature'; if ($null -ne $v) { $srv = ($v -eq 1) } }
+                $txt = "client: $(if ($null -eq $cli) { 'unknown' } elseif ($cli) { 'required' } else { 'not required' }), server: $(if ($null -eq $srv) { 'unknown' } elseif ($srv) { 'required' } else { 'not required' })"
+                if ($cli -eq $false -or $srv -eq $false) { New-WinWardenCheckResult Fail $txt }
+                elseif ($null -eq $cli -or $null -eq $srv) { New-WinWardenCheckResult Unknown $txt }
+                else { New-WinWardenCheckResult Pass $txt }
             } },
         @{ Id = 'LLMNR'; Category = 'Network'; Severity = 'Low'; Title = 'LLMNR disabled'; Fix = 'Net.DisableLLMNR'; Test = {
                 if ((Get-WinWardenRegValue 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' 'EnableMulticast') -eq 0) { New-WinWardenCheckResult Pass 'Disabled' } else { New-WinWardenCheckResult Fail 'Enabled' }

@@ -526,12 +526,13 @@ function Invoke-WinWardenRepair {
     if (-not $it.Supported) { throw "$($it.Title) is not supported here: $($it.UnsupportedReason)" }
     $session = New-WinWardenSession -Mode Repair -Items @($Id)
     Write-WinWardenLog -Component 'Repair' -SessionId $session.Id -Message "Running repair: $($it.Title)"
-    if ($it.BackupNetwork) {
-        $bk = Backup-WinWardenNetworkConfig
-        Update-WinWardenSession -Session $session -Set @{ Summary = @{ NetworkBackup = $bk } }
-    }
     $fn = "Invoke-WinWardenRepair_$($it.Handler)"
     try {
+        # Inside the try: a failed backup closes the session as Failed and the repair does not run.
+        if ($it.BackupNetwork) {
+            $bk = Backup-WinWardenNetworkConfig
+            Update-WinWardenSession -Session $session -Set @{ Summary = @{ NetworkBackup = $bk } }
+        }
         $hp = @{ Item = $it }
         if ($Options -and (Get-Command $fn).Parameters.ContainsKey('Options')) { $hp.Options = $Options }
         $out = & $fn @hp

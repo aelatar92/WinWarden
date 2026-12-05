@@ -108,10 +108,12 @@ function Remove-WinWardenFirewallRule {
 
 #region Lockdown -------------------------------------------------------------------------------
 # Windows services (they all run in svchost.exe) that keep the PC working in Lockdown. svchost as a whole is
-# NOT allowed: telemetry (DiagTrack), Delivery Optimization peers and similar services stay blocked.
+# NOT allowed: telemetry (DiagTrack) and similar services stay blocked. Delivery Optimization (DoSvc) is allowed:
+# Windows Update and Store downloads go through it, so blocking it stopped updates. Sharing updates with other PCs
+# is controlled separately (Windows Update > peer-to-peer delivery off).
 $script:WinWardenLockdownServices = @(
     'Dnscache', 'Dhcp', 'NlaSvc', 'netprofm', 'iphlpsvc', 'WinHttpAutoProxySvc', 'W32Time', 'LanmanWorkstation',
-    'wuauserv', 'UsoSvc', 'BITS', 'WaaSMedicSvc', 'CryptSvc', 'WpnService', 'wlidsvc', 'TokenBroker',
+    'wuauserv', 'UsoSvc', 'BITS', 'WaaSMedicSvc', 'DoSvc', 'CryptSvc', 'WpnService', 'wlidsvc', 'TokenBroker',
     'InstallService', 'ClipSVC', 'LicenseManager', 'gpsvc', 'Netlogon', 'RasMan', 'IKEEXT', 'SstpSvc', 'WlanSvc', 'dot3svc')
 
 function Get-WinWardenLockdownAllowList {
@@ -141,7 +143,7 @@ function Add-WinWardenLockdownAllow {
 
 function New-WinWardenLockdownRule {
     <# One allow rule per program (named after the file plus a hash of the full path, so two Update.exe never share a rule) or service. #>
-    param([string]$Program, [string]$Service)
+    param([string]$Program, [string]$Service, [switch]$AnyProgram)
     if ($Service) {
         $name = "WinWarden - Lockdown allow service $Service"
     } else {
@@ -150,7 +152,7 @@ function New-WinWardenLockdownRule {
     }
     if (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue) { return }
     $p = @{ DisplayName = $name; Group = $script:WinWardenLockdownGroup; Direction = 'Outbound'; Action = 'Allow'; Profile = 'Any'; ErrorAction = 'SilentlyContinue' }
-    if ($Service) { $p.Program = "$env:SystemRoot\System32\svchost.exe"; $p.Service = $Service }
+    if ($Service) { if (-not $AnyProgram) { $p.Program = "$env:SystemRoot\System32\svchost.exe" }; $p.Service = $Service }
     elseif ($Program -eq 'System') { $p.Program = 'System' }
     elseif (Test-Path -LiteralPath $Program -PathType Container) { return }
     else { $p.Program = $Program }
@@ -183,6 +185,9 @@ function Get-WinWardenLockdownImpact {
 function Enable-WinWardenLockdown {
     foreach ($prog in Get-WinWardenLockdownAllowList) { New-WinWardenLockdownRule -Program $prog }
     foreach ($svc in $script:WinWardenLockdownServices) { if (Get-Service -Name $svc -ErrorAction SilentlyContinue) { New-WinWardenLockdownRule -Service $svc } }
+    # Defender by its service, not only its path: MsMpEng.exe moves to a new versioned folder with every platform
+    # update, and a path rule would stop signature updates until Lockdown is applied again.
+    if (Get-Service -Name WinDefend -ErrorAction SilentlyContinue) { New-WinWardenLockdownRule -Service 'WinDefend' -AnyProgram }
     Set-NetFirewallProfile -All -DefaultOutboundAction Block -ErrorAction Stop
     Write-WinWardenLog -Component 'Firewall' -Level WARN -Message 'Lockdown ON: outbound traffic is blocked except for allowed programs and core Windows services. VPN clients and chat apps must be added to the allow list.'
 }

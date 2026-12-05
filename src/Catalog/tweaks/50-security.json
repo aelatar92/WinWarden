@@ -42,7 +42,7 @@
       "Description": "Runs the Local Security Authority as a protected process, blocking credential-dumping tools (Mimikatz style). Uses the mode without a UEFI lock, so it stays reversible.",
       "Warnings": ["Some old drivers, smart-card readers or third-party security plug-ins may stop loading."],
       "RequiresReboot": true,
-      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa", "Name": "RunAsPPL", "Value": 2, "Default": { "Delete": true } } ]
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa", "Name": "RunAsPPL", "Value": 2 } ]
     },
     {
       "Id": "Security.WPBT", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "System",
@@ -119,7 +119,7 @@
       "Title": "Enable memory integrity (HVCI)",
       "Description": "Core isolation memory integrity uses virtualization to stop malicious code from being injected into the Windows kernel.",
       "Warnings": ["Old or unsigned drivers (some anti-cheat, VPN, hardware utilities) may refuse to load; Windows lists them in Core isolation settings.", "Restart required."],
-      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity", "Name": "Enabled", "Value": 1, "Default": { "Value": 0 } } ]
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity", "Name": "Enabled", "Value": 1 } ]
     },
     {
       "Id": "Security.RdpDisable", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "System",

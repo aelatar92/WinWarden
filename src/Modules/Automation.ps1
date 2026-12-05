@@ -9,6 +9,8 @@
 function Get-WinWardenBinPath {
     <# Scripts that scheduled tasks run elevated. Re-locked whenever it is not (Protect-WinWardenFolder: Core\Common.ps1). #>
     $bin = Join-Path (Get-WinWardenDataPath) 'bin'
+    # A link here would make scheduled tasks run scripts from wherever it points.
+    if (Test-WinWardenReparsePoint -Path $bin) { Remove-WinWardenTreeNoFollow -Path $bin }
     if (-not (Test-Path -LiteralPath $bin)) { New-Item -ItemType Directory -Path $bin -Force | Out-Null }
     if ((Test-WinWardenAdmin) -and -not (Test-WinWardenFolderLocked -Path $bin)) { Protect-WinWardenFolder -Path $bin }
     return $bin
@@ -25,7 +27,7 @@ function Install-WinWardenBin {
     if (Test-WinWardenSamePath -Path $source -Other $(if ($compiled) { $dest } else { $bin })) { return $dest }
     # Delete first: overwriting a file keeps its owner, and with it that owner's rights to the file.
     foreach ($old in Get-ChildItem -LiteralPath $bin -Force -ErrorAction SilentlyContinue) {
-        if (-not (Test-WinWardenTrustedItem -Path $old.FullName)) { Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+        if (-not (Test-WinWardenTrustedItem -Path $old.FullName)) { try { Remove-WinWardenTreeNoFollow -Path $old.FullName } catch { } }
     }
     if ($compiled) {
         Copy-Item -LiteralPath $script:WinWardenCompiledPath -Destination $dest -Force
@@ -239,7 +241,11 @@ function Backup-WinWardenNetworkConfig {
     #>
     $dir = Join-Path (Get-WinWardenDataPath -Child Backups) ('Network-' + (Get-Date).ToString('yyyyMMdd-HHmmss'))
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    Protect-WinWardenFolder -Path $dir
+    if (Test-WinWardenAdmin) { Protect-WinWardenFolder -Path $dir }
+    else {
+        # Not elevated (data in %LOCALAPPDATA%): still private to this account, since Wi-Fi keys are stored in clear text.
+        Set-Acl -LiteralPath $dir -AclObject (New-WinWardenLockedAcl -Sid @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')) -ErrorAction Stop
+    }
     $adapters = foreach ($a in Get-NetAdapter -Physical -ErrorAction SilentlyContinue) {
         $ipif = Get-NetIPInterface -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
         $static = @()
@@ -257,8 +263,18 @@ function Backup-WinWardenNetworkConfig {
     }
     Save-WinWardenJson -InputObject @{ Created = (Get-Date).ToString('o'); Adapters = @($adapters); AllUserWifiProfiles = @(Get-WinWardenAllUserWifiProfileNames) } -Path (Join-Path $dir 'network.json')
     $wifi = Join-Path $dir 'wifi'; New-Item -ItemType Directory -Path $wifi -Force | Out-Null
-    & netsh.exe wlan export profile key=clear folder="$wifi" 2>&1 | Out-Null
-    & netsh.exe advfirewall export (Join-Path $dir 'firewall.wfw') 2>&1 | Out-Null
+    # The repair runs only with a complete backup: a failed export used to be ignored.
+    $fail = $null
+    $o = & { $ErrorActionPreference = 'Continue'; & netsh.exe wlan export profile key=clear folder="$wifi" 2>&1 }
+    $wlanOn = (Get-Service -Name WlanSvc -ErrorAction SilentlyContinue).Status -eq 'Running'
+    if ($LASTEXITCODE -ne 0 -and $wlanOn) { $fail = "the Wi-Fi profiles could not be exported ($((@($o) -join ' ').Trim()))" }
+    $fw = Join-Path $dir 'firewall.wfw'
+    $o = & { $ErrorActionPreference = 'Continue'; & netsh.exe advfirewall export "$fw" 2>&1 }
+    if (-not $fail -and ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $fw))) { $fail = "the firewall policy could not be exported ($((@($o) -join ' ').Trim()))" }
+    if ($fail) {
+        try { Remove-WinWardenTreeNoFollow -Path $dir } catch { }
+        throw "Network backup failed, so nothing was changed: $fail."
+    }
     Write-WinWardenLog -Component 'Backup' -Level OK -Message "Network configuration backed up to $dir"
     # Keep the 5 newest backups: older ones hold Wi-Fi keys that are no longer needed.
     Get-ChildItem (Split-Path $dir -Parent) -Directory -Filter 'Network-*' -ErrorAction SilentlyContinue | Sort-Object Name -Descending |

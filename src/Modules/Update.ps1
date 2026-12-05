@@ -51,25 +51,39 @@ function Test-WinWardenUpdate {
     return [pscustomobject]@{ Current = $script:WinWardenVersion; Latest = $l.Version; Available = $avail; Url = $l.Url; Release = $l }
 }
 
+function Get-WinWardenSha256 {
+    param([Parameter(Mandatory)][byte[]]$Bytes)
+    $h = [Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($h.ComputeHash($Bytes))).Replace('-', '') } finally { $h.Dispose() }
+}
+
 function Test-WinWardenUpdatePackage {
-    <# Verifies a downloaded package folder: hash matches SHA256SUMS.txt and the script parses. Throws on failure. #>
+    <#
+        Verifies a downloaded package folder: hash matches SHA256SUMS.txt and the script parses. Throws on failure.
+        Each file is read ONCE; the verified bytes are returned and are what gets installed, so nothing can swap the
+        download in %TEMP% between the check and the copy. Returns { Hash; Script (bytes); Launcher (bytes or $null) }.
+    #>
     param([Parameter(Mandatory)][string]$Folder)
     $ps1 = Join-Path $Folder 'WinWarden.ps1'; $sums = Join-Path $Folder 'SHA256SUMS.txt'
     if (-not (Test-Path $ps1) -or -not (Test-Path $sums)) { throw 'Release is missing WinWarden.ps1 or SHA256SUMS.txt.' }
     $list = Read-WinWardenHashList -Path $sums
     $expected = $list['WinWarden.ps1']
-    $actual = (Get-FileHash $ps1 -Algorithm SHA256).Hash
+    $bytes = [IO.File]::ReadAllBytes($ps1)
+    $actual = Get-WinWardenSha256 -Bytes $bytes
     if (-not $expected -or $expected -ne $actual) { throw "SHA-256 mismatch for WinWarden.ps1 (expected $expected, got $actual). Update aborted." }
     $cmd = Join-Path $Folder 'WinWarden.cmd'
+    $cmdBytes = $null
     if (Test-Path -LiteralPath $cmd) {
-        $ce = $list['WinWarden.cmd']; $ca = (Get-FileHash $cmd -Algorithm SHA256).Hash
+        $cmdBytes = [IO.File]::ReadAllBytes($cmd)
+        $ce = $list['WinWarden.cmd']; $ca = Get-WinWardenSha256 -Bytes $cmdBytes
         if (-not $ce -or $ce -ne $ca) { throw "SHA-256 mismatch for WinWarden.cmd (expected $ce, got $ca). Update aborted." }
     }
+    $text = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF)
     $t = $null; $e = $null
-    [void][Management.Automation.Language.Parser]::ParseFile($ps1, [ref]$t, [ref]$e)
+    [void][Management.Automation.Language.Parser]::ParseInput($text, [ref]$t, [ref]$e)
     if ($e) { throw "Downloaded script has syntax errors: $($e[0].Message)" }
-    if (-not (Select-String -LiteralPath $ps1 -Pattern 'WinWardenCatalogHashExpected' -SimpleMatch -Quiet)) { throw 'Downloaded file is not a WinWarden build.' }
-    return $actual
+    if (-not $text.Contains('WinWardenCatalogHashExpected')) { throw 'Downloaded file is not a WinWarden build.' }
+    return [pscustomobject]@{ Hash = $actual; Script = $bytes; Launcher = $cmdBytes }
 }
 
 function Update-WinWarden {
@@ -79,8 +93,13 @@ function Update-WinWarden {
         throw 'Self-update works with the released single-file WinWarden.ps1. In a source checkout use: git pull'
     }
     $info = Test-WinWardenUpdate
+    # -Force reinstalls the same version; it never installs an older one (e.g. a release that was pulled back).
+    if (-not $info.Latest) { throw 'The latest release could not be determined. Nothing was changed.' }
+    if ((Compare-WinWardenVersion -A $info.Latest -B $info.Current) -lt 0) { throw "The newest release ($($info.Latest)) is older than this version ($($info.Current)). WinWarden does not downgrade itself." }
     if (-not $info.Available -and -not $Force) { Write-WinWardenLog -Component 'Update' -Level OK -Message "Already up to date ($($info.Current))."; return $info }
-    $tmp = Join-Path $env:TEMP ('WinWarden-update-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    # Downloaded into the data folder, not %TEMP%: elevated, it is writable by Administrators/SYSTEM only, so no program
+    # running as the signed-in user can replace the files (or SHA256SUMS.txt) before they are checked.
+    $tmp = Join-Path (Get-WinWardenDataPath) ('update-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     try {
         foreach ($n in 'SHA256SUMS.txt', 'WinWarden.ps1', 'WinWarden.cmd') {
@@ -92,14 +111,21 @@ function Update-WinWarden {
             Remove-Item -LiteralPath (Join-Path $tmp 'WinWarden.cmd') -Force
             Write-WinWardenLog -Component 'Update' -Level WARN -Message 'WinWarden.cmd has no SHA-256 in this release, so the existing launcher is kept.'
         }
-        $hash = Test-WinWardenUpdatePackage -Folder $tmp
+        $pkg = Test-WinWardenUpdatePackage -Folder $tmp
+        $hash = $pkg.Hash
         $dir = Split-Path $script:WinWardenCompiledPath -Parent
         Copy-Item -LiteralPath $script:WinWardenCompiledPath -Destination "$script:WinWardenCompiledPath.bak" -Force
-        Copy-Item -LiteralPath (Join-Path $tmp 'WinWarden.ps1') -Destination $script:WinWardenCompiledPath -Force
-        if (Test-Path (Join-Path $tmp 'WinWarden.cmd')) { Copy-Item -LiteralPath (Join-Path $tmp 'WinWarden.cmd') -Destination (Join-Path $dir 'WinWarden.cmd') -Force }
-        # Keep the copy used by scheduled tasks in sync.
+        # The verified bytes are written; the files in %TEMP% are not read again.
+        Write-WinWardenFileAtomic -Path $script:WinWardenCompiledPath -Bytes $pkg.Script
+        if ($pkg.Launcher) { Write-WinWardenFileAtomic -Path (Join-Path $dir 'WinWarden.cmd') -Bytes $pkg.Launcher }
+        # Keep the copy used by scheduled tasks in sync (deleted first: a replaced file keeps its owner).
         $bin = Join-Path (Get-WinWardenDataPath) 'bin\WinWarden.ps1'
-        if (Test-Path $bin) { Remove-Item -LiteralPath $bin -Force; Copy-Item -LiteralPath (Join-Path $tmp 'WinWarden.ps1') -Destination $bin -Force }
+        if (Test-Path -LiteralPath $bin) {
+            # Written beside it first, then swapped: the working copy stays until the new one is complete.
+            Write-WinWardenFileAtomic -Path "$bin.new" -Bytes $pkg.Script
+            Remove-Item -LiteralPath $bin -Force
+            Move-Item -LiteralPath "$bin.new" -Destination $bin -Force
+        }
         Write-WinWardenLog -Component 'Update' -Level OK -Message "Updated $($info.Current) -> $($info.Latest) (SHA-256 $hash verified). Restart WinWarden to use it."
         return [pscustomobject]@{ Current = $info.Current; Latest = $info.Latest; Available = $false; Updated = $true; Url = $info.Url }
     } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }

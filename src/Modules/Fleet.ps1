@@ -42,6 +42,9 @@ function Invoke-WinWardenFleet {
         [pscredential]$Credential,
         [switch]$AcceptRisk
     )
+    if ($ConfigPath -and [IO.Path]::GetFileName($ConfigPath) -in 'WinWarden.ps1', 'WinWarden.cmd') {
+        throw (New-WinWardenUsageError "Rename the config file: '$([IO.Path]::GetFileName($ConfigPath))' is the name of the script Fleet deploys.")
+    }
     $script = Get-WinWardenFleetScript
     if ($Mode -ne 'Audit' -and -not ($ConfigPath -and (Test-Path $ConfigPath))) { throw "$Mode mode needs an existing config file (-Config)." }
     $configName = if ($ConfigPath) { [IO.Path]::GetFileName($ConfigPath) } else { $null }
@@ -66,9 +69,18 @@ function Invoke-WinWardenFleet {
             Invoke-Command -Session $s -ArgumentList (, [string[]]@($hashes.Keys)) -ScriptBlock {
                 param($names)
                 foreach ($d in 'C:\ProgramData\WinWarden', 'C:\ProgramData\WinWarden\bin') {
-                    if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+                    # A link planted there is removed (never followed), then the folder gets a complete new DACL:
+                    # icacls /grant:r kept entries such as 'Everyone: Modify' added by whoever created the folder.
+                    $i = Get-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue
+                    if ($i -and ($i.Attributes -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($d, $false); $i = $null }
+                    if (-not $i) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
                     & takeown.exe /F $d /A 2>&1 | Out-Null
-                    & icacls.exe $d /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q 2>&1 | Out-Null
+                    $sec = New-Object Security.AccessControl.DirectorySecurity
+                    $sec.SetAccessRuleProtection($true, $false)
+                    foreach ($s in 'S-1-5-32-544', 'S-1-5-18') {
+                        $sec.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $s), 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+                    }
+                    Set-Acl -LiteralPath $d -AclObject $sec -ErrorAction Stop
                 }
                 # Delete before copying: an overwritten file keeps its old owner. Other files (task scripts) stay.
                 foreach ($n in $names) { Remove-Item -LiteralPath "C:\ProgramData\WinWarden\bin\$n" -Force -ErrorAction SilentlyContinue }
