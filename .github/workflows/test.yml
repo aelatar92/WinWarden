@@ -30,7 +30,7 @@ jobs:
       - name: Run isolated fixtures in separate processes
         shell: pwsh
         run: |
-          foreach ($suite in 'UIRegression', 'PolicySafety', 'NetworkStatus', 'CatalogRollback') {
+          foreach ($suite in 'UIRegression', 'PolicySafety', 'NetworkStatus', 'CatalogRollback', 'MeteredWifi') {
             & '${{ matrix.shell }}' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "tests/Test-$suite.ps1"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
