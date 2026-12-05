@@ -76,9 +76,6 @@ function Restore-WinWardenExecState {
         Write-WinWardenLog -Component 'Undo' -Level WARN -Message "$label : the state before the change is unknown, so it was left as it is."
         return 'NotReverted'
     }
-    # Already back to "not applied" (reset by Windows, or by an earlier undo attempt): nothing left to undo. Items with a
-    # Capture still run Revert, which puts back the exact previous value rather than any "not applied" value.
-    if ($Action.Test -and -not $Action.Capture -and (Test-WinWardenExecApplied -Action $Action) -eq $false) { return }
     Invoke-WinWardenCode -Code $Action.Revert -Captured $State.Captured -Strict | Out-Null
 }
 function Get-WinWardenExecDescription { param($Action) @{ Target = $(if ($Action.Label) { $Action.Label } else { 'Command' }); New = $Action.Apply } }

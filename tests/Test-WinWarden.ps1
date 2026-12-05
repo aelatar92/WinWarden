@@ -774,6 +774,26 @@ Test-Case 'restoring into a user hive that is not loaded fails instead of report
     $threw = $false; try { Restore-WinWardenRegistryState -Action $a -State $st } catch { $threw = $true }
     Assert-True $threw 'restore into an unloaded hive reported as done'
 }
+Test-Case 'Exec: a change that is only partly in place is still reverted (no silent skip)' {
+    Remove-ItemProperty $testKey -Name MX -ErrorAction SilentlyContinue
+    $mx = [pscustomobject]@{ Type = 'Exec'; Apply = '1'; Revert = "Set-ItemProperty -Path '$testKey' -Name MX -Value 1"; Test = '$true; $false' }
+    $r = @(Restore-WinWardenExecState -Action $mx -State ([pscustomobject]@{ Applied = $false; Captured = $null }))
+    Assert-True ($r -notcontains 'NotReverted') 'reported as left in place'
+    Assert-Equal 1 ((Get-ItemProperty $testKey).MX) 'Revert skipped for a mixed state'
+}
+Test-Case 'a retried undo does not run steps the first attempt already restored' {
+    $cat.ById['Test.Once'] = [pscustomobject]@{ Id = 'Test.Once'; Title = 'x'; Description = 'x'; Kind = 'Tweak'; Risk = 'Safe'; Category = 'Test'; Group = 'G'; Supported = $true; Reversible = $true
+        Actions = @([pscustomobject]@{ Type = 'Exec'; Label = 'once'; Apply = "Set-ItemProperty -Path '$testKey' -Name ON -Value 1"; Revert = "Remove-ItemProperty -Path '$testKey' -Name ON"; Test = "(Get-ItemProperty -Path '$testKey' -ErrorAction SilentlyContinue).ON -eq 1" },
+            [pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'OR'; Value = 2 }) }
+    Set-ItemProperty $testKey -Name OR -Value 1 -Type DWord; Remove-ItemProperty $testKey -Name ON -ErrorAction SilentlyContinue
+    $r = Invoke-WinWardenApply -Id 'Test.Once' -NoRestorePoint
+    function Restore-WinWardenRegistryState { throw 'simulated' }
+    try { $u = Undo-WinWardenSession -SessionId $r.SessionId } finally { Remove-Item Function:\Restore-WinWardenRegistryState }
+    Assert-Equal 1 $u.Failed 'first attempt'
+    $u2 = Undo-WinWardenSession -SessionId $r.SessionId
+    Assert-Equal 0 $u2.Failed 'second attempt re-ran the Exec Revert (which can only run once)'
+    Assert-Equal 1 ((Get-ItemProperty $testKey).OR) 'registry value'
+}
 Test-Case 'Exec: a failed Capture leaves the setting alone on undo' {
     $cf = [pscustomobject]@{ Type = 'Exec'; Label = 'cf'; Apply = '1'; Capture = 'throw "cannot read"'; Revert = "Set-ItemProperty -Path '$testKey' -Name CF -Value 1"; Test = '$false' }
     $st = Invoke-WinWardenActionVerb -Verb State -Action $cf

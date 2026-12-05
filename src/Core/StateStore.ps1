@@ -117,12 +117,13 @@ function Get-WinWardenSession {
 }
 
 function Set-WinWardenSessionItemsUndone {
-    param([Parameter(Mandatory)][string]$Id, [string[]]$ItemIds)
+    param([Parameter(Mandatory)][string]$Id, [string[]]$ItemIds, [string[]]$RestoredEntries)
     $dir = Join-Path (Get-WinWardenDataPath -Child Sessions) $Id
     $f = Join-Path $dir 'session.json'
     $m = Read-WinWardenJson -Path $f
     $h = [ordered]@{}; foreach ($p in $m.PSObject.Properties) { $h[$p.Name] = $p.Value }
     $h.UndoneItems = @(@($m.UndoneItems) + $ItemIds | Where-Object { $_ } | Select-Object -Unique)
+    if ($RestoredEntries) { $h.RestoredEntries = @(@($m.RestoredEntries) + $RestoredEntries | Where-Object { $_ } | Select-Object -Unique) }
     Save-WinWardenJson -InputObject $h -Path $f
 }
 

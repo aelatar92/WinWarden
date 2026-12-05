@@ -365,11 +365,12 @@ function Remove-WinWardenSecureFile {
                         $left = $len
                         while ($left -gt 0) { $n = [int][math]::Min($buf.Length, $left); $rng.GetBytes($buf); $fs.Write($buf, 0, $n); $left -= $n }
                         $fs.Flush($true)
+                        # Emptied through the same checked handle on the last pass, never through the path afterwards.
+                        if ($i -eq $Passes - 1) { $fs.SetLength(0); $fs.Flush($true) }
                     } finally { $fs.Dispose() }
                 }
                 $tmp = Join-Path $f.DirectoryName ([guid]::NewGuid().ToString('N').Substring(0, 12) + '.tmp')
                 [IO.File]::Move($f.FullName, $tmp)
-                [IO.File]::WriteAllBytes($tmp, [byte[]]@())
                 Remove-Item -LiteralPath $tmp -Force -ErrorAction Stop
                 $done++
             } catch { $failed += "$($f.FullName) ($($_.Exception.Message))" }

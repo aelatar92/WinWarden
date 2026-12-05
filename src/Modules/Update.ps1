@@ -121,10 +121,10 @@ function Update-WinWarden {
         # Keep the copy used by scheduled tasks in sync (deleted first: a replaced file keeps its owner).
         $bin = Join-Path (Get-WinWardenDataPath) 'bin\WinWarden.ps1'
         if (Test-Path -LiteralPath $bin) {
-            # Written beside it first, then swapped: the working copy stays until the new one is complete.
-            Write-WinWardenFileAtomic -Path "$bin.new" -Bytes $pkg.Script
-            Remove-Item -LiteralPath $bin -Force
-            Move-Item -LiteralPath "$bin.new" -Destination $bin -Force
+            # Replaced in one step, so the scheduled tasks always find a complete copy. A copy owned by another account
+            # is deleted first (a replaced file keeps its owner, and with it that owner's rights).
+            if (-not (Test-WinWardenTrustedItem -Path $bin)) { Remove-Item -LiteralPath $bin -Force }
+            Write-WinWardenFileAtomic -Path $bin -Bytes $pkg.Script
         }
         Write-WinWardenLog -Component 'Update' -Level OK -Message "Updated $($info.Current) -> $($info.Latest) (SHA-256 $hash verified). Restart WinWarden to use it."
         return [pscustomobject]@{ Current = $info.Current; Latest = $info.Latest; Available = $false; Updated = $true; Url = $info.Url }
