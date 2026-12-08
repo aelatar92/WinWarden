@@ -12,6 +12,7 @@ with a modern GUI, a full command line, and **real, snapshot-based undo for ever
 [![License: MIT](https://img.shields.io/badge/License-MIT-00E5FF.svg)](LICENSE)
 ![Windows 11](https://img.shields.io/badge/Windows-11%20%7C%2010%2022H2-0B111A)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207-39FF88)
+[![Latest release](https://img.shields.io/github/v/release/aelatar92/WinWarden?color=00E5FF)](https://github.com/aelatar92/WinWarden/releases/latest)
 [![Tests](https://github.com/aelatar92/WinWarden/actions/workflows/test.yml/badge.svg)](https://github.com/aelatar92/WinWarden/actions/workflows/test.yml)
 
 **English** · [العربية](README.ar.md)
@@ -118,7 +119,8 @@ hard-coded default values that may not match what *your* PC had. WinWarden takes
 - **1.1.4:** two code reviews merged: undo and rollback report exactly what was restored (and verify it), per-user
   changes go to the signed-in user even when another administrator approved UAC, safer data-folder permissions, the
   shredder refuses hard-linked files, the updater never downgrades, Wi-Fi status works in every Windows language, and
-  damaged Group Policy files are never overwritten. Every testable tweak was verified on a real Windows 11 PC.
+  damaged Group Policy files are never overwritten. Per-user policies applied with 1.0.0 are no longer silently lost
+  when a tweak is applied again. Every testable tweak was verified on a real Windows 11 PC, including two restarts.
 
 ## Quick start
 
@@ -350,6 +352,11 @@ errors and warnings) and `gui-*.png`.
 | Every repair, the 21 tools, Fleet over WinRM | Hyper-V VM | All passed after the 1.1.3 fixes (`winget upgrade --all` failed inside the fresh VM itself, and WinWarden reported it) |
 | Every tweak: apply, detect, undo, state compared (1.1.4, `tests\Host\Invoke-HostCycle.ps1`) | Real PC: Windows 11 26H2 (26300), Wi-Fi laptop, restore point first | 114 of 114 run passed, no setting left changed (11 of them, restart-needing and Advanced, run with the owner's approval without the restart); 1 refused by this build as documented (Widgets policy); 9 not run on purpose (7 optional features, Copilot app removal, firewall on with no undo); 8 not applicable here |
 | Automated suite (1.1.4) | Real PC as administrator / Windows PowerShell 5.1 and PowerShell 7 | 146 of 146 |
+| Restart-needing tweaks after a real restart (1.1.4) | Real PC, restore point first | Defender sandbox, Prefer IPv4, GPU scheduling and Recall policy took effect after the restart; undo and a second restart put the PC back exactly |
+
+All recorded runs are on Windows 11. Windows 10 22H2 is supported (build checks hide what does not apply there) but is
+not part of these runs; please [report](https://github.com/aelatar92/WinWarden/issues/new/choose) anything that
+behaves differently on it.
 
 
 ## Building from source
@@ -374,9 +381,13 @@ src/
   Catalog/                 tweaks/*.json (categories), lists/ (profiles, apps, trackers)
 build/Build.ps1            single-file build
 tests/Test-WinWarden.ps1       automated test suite
+tests/Test-*.ps1           standalone offline suites (policy files, rollback, metered Wi-Fi, network status, UI)
 tests/Sandbox/             every tweak (apply/detect/undo) and the GUI, inside Windows Sandbox
+tests/Host/                every tweak on a real PC (administrator, restore point first, state compared)
 PSScriptAnalyzerSettings.psd1  lint rules used by CI
+.github/                   CI workflow, issue forms, pull request template
 docs/screenshots/
+SECURITY.md, CONTRIBUTING.md, CHANGELOG.md, THIRD-PARTY-NOTICES.md
 ```
 
 ## FAQ
@@ -414,3 +425,5 @@ of their respective owners.
   [Sophia Script for Windows](https://github.com/farag2/Sophia-Script-for-Windows).
   See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for what was referenced.
 - **License:** WinWarden is released under the [MIT License](LICENSE).
+- **Contributing:** bug reports, tweak ideas and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
+  Report security problems privately as described in [SECURITY.md](SECURITY.md).

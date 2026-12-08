@@ -1,0 +1,74 @@
+name: Bug report / الإبلاغ عن مشكلة
+description: Something does not work as described. / شيء لا يعمل كما هو موصوف.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problem? Do not post it here, see [SECURITY.md](https://github.com/aelatar92/WinWarden/blob/main/SECURITY.md).
+        مشكلة أمنية؟ لا تنشرها هنا، راجع [SECURITY.md](https://github.com/aelatar92/WinWarden/blob/main/SECURITY.md).
+
+        Do not paste Wi-Fi keys, account names or full logs. / لا تلصق مفاتيح Wi-Fi أو أسماء حسابات أو السجلات كاملة.
+  - type: input
+    id: version
+    attributes:
+      label: WinWarden version / إصدار WinWarden
+      description: Shown in Settings, or run `WinWarden.cmd -CheckUpdate`.
+      placeholder: "1.1.4"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build / إصدار Windows ورقم البناء
+      description: Run `winver`.
+      placeholder: "Windows 11 Pro 24H2 (26100.xxxx)"
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: PowerShell / باورشيل
+      options:
+        - Windows PowerShell 5.1
+        - PowerShell 7
+        - Not sure / غير متأكد
+    validations:
+      required: true
+  - type: dropdown
+    id: interface
+    attributes:
+      label: Interface / الواجهة
+      options:
+        - GUI
+        - TUI (-TUI)
+        - Command line / سطر الأوامر
+    validations:
+      required: true
+  - type: input
+    id: item
+    attributes:
+      label: Tweak, repair or tool Id (if any) / معرّف التعديل أو الإصلاح أو الأداة (إن وجد)
+      placeholder: "Privacy.AdvertisingId"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / خطوات إعادة المشكلة
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what happened / المتوقع وما حدث فعلاً
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Relevant log lines / أسطر السجل المتعلقة بالمشكلة
+      description: From `%ProgramData%\WinWarden\Logs`. Remove personal data first. / احذف البيانات الشخصية أولاً.
+      render: text

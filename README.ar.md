@@ -14,6 +14,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-00E5FF.svg)](LICENSE)
 ![Windows 11](https://img.shields.io/badge/Windows-11%20%7C%2010%2022H2-0B111A)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207-39FF88)
+[![Latest release](https://img.shields.io/github/v/release/aelatar92/WinWarden?color=00E5FF)](https://github.com/aelatar92/WinWarden/releases/latest)
 [![Tests](https://github.com/aelatar92/WinWarden/actions/workflows/test.yml/badge.svg)](https://github.com/aelatar92/WinWarden/actions/workflows/test.yml)
 
 [English](README.md) · **العربية**
@@ -121,7 +122,8 @@
 - **1.1.4:** دمج مراجعتين للكود: التراجع يبلّغ بالضبط بما رجع ويتحقق منه، إعدادات المستخدم تذهب للمستخدم المسجّل
   دخوله حتى لو وافق مسؤول آخر على UAC، صلاحيات أكثر أماناً لمجلد البيانات، الحذف الآمن يرفض الملفات المرتبطة
   (hard links)، التحديث لا يرجع لإصدار أقدم، حالة الواي فاي تعمل بكل لغات ويندوز، وملفات سياسات المجموعة التالفة لا
-  يُكتب فوقها أبداً. كل تعديل قابل للاختبار جُرّب على جهاز Windows 11 حقيقي.
+  يُكتب فوقها أبداً. سياسات المستخدم التي طُبّقت بالإصدار 1.0.0 لم تعد تضيع بصمت عند تطبيق تعديل مرة أخرى. كل تعديل
+  قابل للاختبار جُرّب على جهاز Windows 11 حقيقي، ومعه إعادتا تشغيل.
 
 ## التشغيل السريع
 
@@ -360,6 +362,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Sandbox\Start-SandboxT
 | كل الإصلاحات، والأدوات الـ 21، وFleet عبر WinRM | جهاز Hyper-V | كلها نجحت بعد إصلاحات 1.1.3 (`winget upgrade --all` فشل داخل الجهاز الافتراضي الجديد نفسه، وأبلغت الأداة عن ذلك) |
 | كل تعديل: تطبيق ثم فحص ثم تراجع ومقارنة الحالة (1.1.4، `tests\Host\Invoke-HostCycle.ps1`) | جهاز حقيقي: Windows 11 26H2 (26300)، لابتوب بكارت Wi-Fi، مع نقطة استعادة أولاً | نجح 114 من 114 تم تشغيلها، ولم يبقَ أي إعداد متغيراً (منها 11 تحتاج إعادة تشغيل أو Advanced، جُرّبت بموافقة صاحب الجهاز دون إعادة التشغيل)؛ 1 رفضه هذا الإصدار من ويندوز كما هو موثّق (سياسة Widgets)؛ 9 لم تُشغَّل عمداً (7 ميزات اختيارية، حذف تطبيق Copilot، تشغيل الجدار الناري بلا تراجع)؛ 8 لا تنطبق على هذا الجهاز |
 | الاختبارات الآلية (1.1.4) | جهاز حقيقي بصلاحية مسؤول / Windows PowerShell 5.1 وPowerShell 7 | 146 من 146 |
+| التعديلات التي تحتاج إعادة تشغيل، بعد إعادة تشغيل فعلية (1.1.4) | جهاز حقيقي، مع نقطة استعادة أولاً | Defender sandbox وتفضيل IPv4 وجدولة الـGPU وسياسة Recall عملت بعد إعادة التشغيل؛ والتراجع ثم إعادة تشغيل ثانية أعادا الجهاز كما كان بالضبط |
+
+كل الاختبارات المسجلة هنا على Windows 11. Windows 10 22H2 مدعوم (فحص رقم الإصدار يخفي ما لا ينطبق عليه)، لكنه ليس
+ضمن هذه الاختبارات؛ من فضلك [أبلغ](https://github.com/aelatar92/WinWarden/issues/new/choose) عن أي سلوك مختلف عليه.
 
 
 ## البناء من المصدر
@@ -389,9 +395,13 @@ src/
   Catalog/                 tweaks/*.json (categories), lists/ (profiles, apps, trackers)
 build/Build.ps1            single-file build
 tests/Test-WinWarden.ps1       automated test suite
+tests/Test-*.ps1           standalone offline suites (policy files, rollback, metered Wi-Fi, network status, UI)
 tests/Sandbox/             every tweak (apply/detect/undo) and the GUI, inside Windows Sandbox
+tests/Host/                every tweak on a real PC (administrator, restore point first, state compared)
 PSScriptAnalyzerSettings.psd1  lint rules used by CI
+.github/                   CI workflow, issue forms, pull request template
 docs/screenshots/
+SECURITY.md, CONTRIBUTING.md, CHANGELOG.md, THIRD-PARTY-NOTICES.md
 ```
 </div>
 
@@ -427,5 +437,7 @@ WinWarden غير تابعة لمايكروسوفت ولا معتمدة منها.
   [Sophia Script for Windows](https://github.com/farag2/Sophia-Script-for-Windows).
   تفاصيل ما استُفيد منه في [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 - **الترخيص:** WinWarden منشورة بترخيص [MIT](LICENSE).
+- **المساهمة:** البلاغات وأفكار التعديلات والـPull Requests مرحّب بها، انظر [CONTRIBUTING.md](CONTRIBUTING.md).
+  أبلغ عن المشكلات الأمنية بشكل خاص كما هو موضّح في [SECURITY.md](SECURITY.md).
 
 </div>
