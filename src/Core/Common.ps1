@@ -375,6 +375,13 @@ function Test-WinWardenBuildSupported {
                 'Brave'     { if (-not (Test-WinWardenAppInstalled 'brave.exe')) { return 'Brave is not installed' } }
                 'WiFi'      { if (-not (Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.NdisPhysicalMedium -eq 9 })) { return 'No Wi-Fi adapter' } }
                 'Defender'  { if (-not (Test-WinWardenDefenderActive)) { return 'Microsoft Defender is not the active antivirus here (another antivirus is installed, or Defender is off)' } }
+                'AdapterPowerOption' {
+                    # Needs administrator rights to read; without them (or if the query fails) the item stays offered
+                    # and Apply reports clearly when there is nothing to change.
+                    $devs = $null
+                    if (Test-WinWardenAdmin) { try { $devs = @(Get-WinWardenAdapterPowerDevices) } catch { $devs = $null } }
+                    if ($null -ne $devs -and $devs.Count -eq 0) { return 'No network adapter here offers "Allow the computer to turn off this device to save power" (Modern Standby PCs hide it)' }
+                }
                 'Unmanaged' { $env = Get-WinWardenEnvironment; if ($env.Managed) { return "Skipped on a managed PC ($($env.Reason)): it would interfere with your organisation's network or support" } }
             }
         }

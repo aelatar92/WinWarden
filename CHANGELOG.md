@@ -57,6 +57,17 @@ sets; it changes how exactly WinWarden undoes it, reports it, where per-user set
   file is replaced in one step, and with policy sync turned off an entry that no longer matches the registry is
   still removed (otherwise the next Group Policy refresh would put an undone value back).
 
+### Verified on a real PC
+`tests\Host\Invoke-HostCycle.ps1` (restore point first, isolated WinWarden data folder) ran detect, apply, detect,
+undo and detect for every tweak on a Windows 11 26H2 (26300) Wi-Fi laptop: 103 of 103 run passed and the before/after
+export of registry, services, tasks, firewall and DNS was identical. Not run on purpose: 20 items that need a restart,
+change optional features, remove apps, cannot be undone or are Advanced. Not applicable there: 8. *Disable Widgets*
+was refused by that Windows build (as its warning says) and changed nothing. The first run found two problems, fixed
+here: Metered Wi-Fi undo stored an explicit "Unrestricted" where Windows had no choice stored (the data usage value is
+now captured and put back exactly); Network adapter power saving was offered on PCs where no adapter has the option
+(now hidden there). Also fixed after review: undo of 1.1.3 sessions for MAC randomization and process auditing would
+have failed forever (it now does what 1.1.3 did, and logs it).
+
 ### Accuracy and interface
 - **Wi-Fi status works in every Windows language**, also on PowerShell 7.
 - **Security audit: SMB signing** reads the effective client and server settings (Windows 11 24H2).

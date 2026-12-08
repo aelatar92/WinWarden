@@ -420,6 +420,51 @@ function Get-WinWardenWlanConnection {
     } catch { $global:LASTEXITCODE = 0; return $null }
 }
 
+function Get-WinWardenWlanUserCost {
+    <#
+        The cost choice the data usage service stores for one Wi-Fi profile, per adapter:
+        HKLM\SOFTWARE\Microsoft\DusmSvc\Profiles\{adapter}\<profile>, value UserCost. 'netsh ... cost=' writes it, so
+        Undo puts it back exactly. Returns { Adapter; KeyExists; Exists; Value } for every adapter key. Read-only.
+    #>
+    param([Parameter(Mandatory)][string]$ProfileName)
+    $root = 'HKLM:\SOFTWARE\Microsoft\DusmSvc\Profiles'
+    # Read-only probe: no data usage service key means no stored choice.
+    foreach ($ad in @(Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue)) {
+        $k = Get-Item -LiteralPath (Join-Path $ad.PSPath $ProfileName) -ErrorAction SilentlyContinue
+        $has = $k -and ($k.GetValueNames() -contains 'UserCost')
+        [pscustomobject]@{ Adapter = $ad.PSChildName; KeyExists = [bool]$k; Exists = [bool]$has; Value = $(if ($has) { [int]$k.GetValue('UserCost') } else { $null }) }
+    }
+}
+
+function Restore-WinWardenWlanUserCost {
+    <#
+        Puts UserCost of one Wi-Fi profile back as captured by Get-WinWardenWlanUserCost: the value where it existed,
+        removed where it did not (with the profile key when netsh created it and it is empty again). Verified.
+    #>
+    param([Parameter(Mandatory)][string]$ProfileName, [AllowEmptyCollection()][object[]]$Captured)
+    $root = 'HKLM:\SOFTWARE\Microsoft\DusmSvc\Profiles'
+    $before = @{}; foreach ($c in @($Captured)) { if ($c -and $c.Adapter) { $before[[string]$c.Adapter] = $c } }
+    foreach ($now in @(Get-WinWardenWlanUserCost -ProfileName $ProfileName)) {
+        $key = Join-Path (Join-Path $root $now.Adapter) $ProfileName
+        $was = $before[[string]$now.Adapter]
+        if ($was -and $was.Exists) {
+            if (-not $now.Exists -or [int]$now.Value -ne [int]$was.Value) { Set-ItemProperty -LiteralPath $key -Name UserCost -Value ([int]$was.Value) -Type DWord -ErrorAction Stop }
+            continue
+        }
+        if ($now.Exists) { Remove-ItemProperty -LiteralPath $key -Name UserCost -ErrorAction Stop }
+        if (-not ($was -and $was.KeyExists)) {
+            $k = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue   # read-only probe: gone already is fine
+            if ($k -and $k.ValueCount -eq 0 -and $k.SubKeyCount -eq 0) { Remove-Item -LiteralPath $key -Force -ErrorAction Stop }
+        }
+    }
+    foreach ($after in @(Get-WinWardenWlanUserCost -ProfileName $ProfileName)) {
+        $was = $before[[string]$after.Adapter]
+        $want = if ($was -and $was.Exists) { [int]$was.Value } else { $null }
+        $have = if ($after.Exists) { [int]$after.Value } else { $null }
+        if ($want -ne $have) { throw "The data usage setting of Wi-Fi '$ProfileName' is '$have' after undo, expected '$want'." }
+    }
+}
+
 function Set-WinWardenWlanCost {
     <# -ProfileName: the profile captured before a change (Undo restores that network, not whichever is connected now). #>
     param([Parameter(Mandatory)][ValidateSet('Default', 'Unrestricted', 'Fixed', 'Variable')][string]$Cost, [string]$ProfileName)

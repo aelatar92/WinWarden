@@ -11,7 +11,7 @@
 $script:WinWardenKinds = @('Tweak', 'Repair', 'Tool')
 $script:WinWardenRisks = @('Safe', 'Moderate', 'Advanced')
 # Values Get-WinWardenUnsupportedReason (Common.ps1) understands; anything else would be silently ignored.
-$script:WinWardenRequirements = @('Laptop', 'Desktop', 'NPU', 'Win11', 'Win10', 'Enterprise', 'NotHome', 'Firefox', 'Chrome', 'Brave', 'WiFi', 'Defender', 'Unmanaged')
+$script:WinWardenRequirements = @('Laptop', 'Desktop', 'NPU', 'Win11', 'Win10', 'Enterprise', 'NotHome', 'Firefox', 'Chrome', 'Brave', 'WiFi', 'Defender', 'Unmanaged', 'AdapterPowerOption')
 $script:WinWardenActionTypes = @('Registry', 'Service', 'Task', 'Feature', 'FirewallRule', 'FirewallGroup', 'Dns', 'Exec', 'AppxRemove', 'File', 'FirewallRuleState')
 $script:WinWardenCatalog = $null
 

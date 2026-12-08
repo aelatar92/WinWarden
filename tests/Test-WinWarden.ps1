@@ -1296,6 +1296,15 @@ Test-Case 'an Exec test that cannot tell (returns $null) is Unknown, not "not ap
     Assert-Equal 'False' (Test-WinWardenExecApplied -Action ([pscustomobject]@{ Type = 'Exec'; Test = '1 -eq 2' })) 'false test'
     Assert-Equal 'True' (Test-WinWardenExecApplied -Action ([pscustomobject]@{ Type = 'Exec'; Test = '1 -eq 1' })) 'true test'
 }
+Test-Case 'adapter power saving is not offered where no adapter has the option (needs admin to tell)' {
+    $it = $cat.ById['Net.AdapterPowerSaving']
+    Invoke-WithOverride 'Test-WinWardenAdmin' { $true } {
+        Invoke-WithOverride 'Get-WinWardenAdapterPowerDevices' { @() } { Assert-True ((Test-WinWardenBuildSupported -Item $it) -match 'Modern Standby') 'offered with no adapter option' }
+        Invoke-WithOverride 'Get-WinWardenAdapterPowerDevices' { [pscustomobject]@{ InstanceName = 'PCI\A_0'; Adapter = 'Ethernet'; Enable = $true } } { Assert-True ($null -eq (Test-WinWardenBuildSupported -Item $it)) 'hidden although an adapter has the option' }
+        Invoke-WithOverride 'Get-WinWardenAdapterPowerDevices' { throw 'WMI unavailable' } { Assert-True ($null -eq (Test-WinWardenBuildSupported -Item $it)) 'a failed query hid the item' }
+    }
+    Invoke-WithOverride 'Test-WinWardenAdmin' { $false } { Assert-True ($null -eq (Test-WinWardenBuildSupported -Item $it)) 'hidden without admin rights' }
+}
 Test-Case 'adapter power saving fails clearly when no adapter offers the option' {
     Invoke-WithOverride 'Get-WinWardenAdapterPowerDevices' { @() } { try { Set-WinWardenAdapterPowerSaving -Enable $false } catch { $script:threwPm = $true } }
     Assert-True $script:threwPm 'reported success with nothing to change'; $script:threwPm = $false
