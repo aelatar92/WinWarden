@@ -1,0 +1,28 @@
+name: Feature or tweak request / طلب ميزة أو تعديل
+description: Suggest a new tweak, repair, tool or improvement. / اقترح تعديلاً أو إصلاحاً أو أداة أو تحسيناً.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should WinWarden do? / ماذا تريد أن يفعل WinWarden؟
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why is it useful? / لماذا هو مفيد؟
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Official source / المصدر الرسمي
+      description: |
+        For a tweak: the Microsoft (or vendor) documentation of the setting, and how to undo it.
+        لأي تعديل: وثائق Microsoft (أو الشركة المصنعة) للإعداد، وطريقة التراجع عنه.
+  - type: textarea
+    id: risk
+    attributes:
+      label: Side effects / الآثار الجانبية
+      description: What could stop working? / ما الذي قد يتوقف عن العمل؟
