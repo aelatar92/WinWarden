@@ -3,7 +3,9 @@
     visible in gpedit.msc and are not left as "tattooed" values gpedit knows nothing about.
 
     Only machine-wide registry actions under HKLM\...\Policies\... are mirrored. Per-user (HKCU) policies are
-    not: the local User policy file would apply them to every account on the PC.
+    not: the local User policy file would apply them to every account on the PC. Entries WinWarden 1.0.0 wrote
+    there are kept in step with the registry and removed only with the value (removing one makes Group Policy
+    delete the value at its next refresh).
     A value that exists in the registry is written to Registry.pol; a value that no longer exists
     (after Undo/Revert) is removed from it ("Not configured").
 #>
@@ -126,24 +128,31 @@ function Sync-WinWardenPolicyFiles {
             try {
                 $upserts = New-Object 'System.Collections.Generic.List[WinWarden.PolEntry]'
                 $removals = New-Object 'System.Collections.Generic.List[WinWarden.PolEntry]'
-                # Removal-only mode (sync off) compares with what the file holds now.
-                $existing = if ($enabled) { @() } else { @([WinWarden.PolFile]::Read((Get-WinWardenPolicyPath $scope))) }
+                # Removal-only mode (sync off) and the User file (legacy entries only) compare with what the file holds now.
+                $existing = if ($enabled -and $scope -eq 'Machine') { @() } else { @([WinWarden.PolFile]::Read((Get-WinWardenPolicyPath $scope))) }
                 foreach ($t in $actions) {
                     $a = $t.Action
                     $pe = New-Object WinWarden.PolEntry
                     $pe.Key = $a.Path.Substring(6).TrimEnd('\'); $pe.ValueName = $a.Name
-                    # User GPO applies to every account: only clean up legacy entries.
-                    if ($scope -eq 'User') { $removals.Add($pe); continue }
+                    $old = @($existing | Where-Object { $_.Key -eq $pe.Key -and ($_.ValueName -eq $pe.ValueName -or $_.ValueName -eq "**del.$($pe.ValueName)") })
+                    # The User file applies to every account, so nothing is ever added to it. Entries written there by
+                    # WinWarden 1.0.0 are not simply removed either: Group Policy deletes a value whose entry disappears
+                    # at its next refresh, which would silently undo the tweak just applied. A legacy entry follows the
+                    # registry instead, and is removed only when the value is gone (Undo/Revert).
+                    if ($scope -eq 'User' -and -not $old.Count) { continue }
                     $state = Get-WinWardenRegistryState -Action $a
                     if ($null -eq $state -or $null -eq $state.ValueExists) { throw 'Missing registry state' }
                     if (!$state.ValueExists) { $removals.Add($pe); continue }
                     if (!$script:WinWardenPolTypes.ContainsKey($state.Kind)) { throw "Unsupported policy kind: $($state.Kind)" }
                     $pe.Type = $script:WinWardenPolTypes[$state.Kind]
                     $pe.Data = ConvertTo-WinWardenPolData -Kind $state.Kind -Value $state.Value
+                    if ($scope -eq 'User') {
+                        if (-not ($old.Count -eq 1 -and $old[0].ValueName -eq $pe.ValueName -and (Test-WinWardenPolEntryEqual -A $old[0] -B $pe))) { $upserts.Add($pe) }
+                        continue
+                    }
                     if (-not $enabled) {
                         # Sync is off: add nothing; an entry that no longer matches the registry is removed, one that
                         # still matches stays as it is.
-                        $old = @($existing | Where-Object { $_.Key -eq $pe.Key -and ($_.ValueName -eq $pe.ValueName -or $_.ValueName -eq "**del.$($pe.ValueName)") })
                         if ($old.Count -and -not ($old.Count -eq 1 -and $old[0].ValueName -eq $pe.ValueName -and (Test-WinWardenPolEntryEqual -A $old[0] -B $pe))) { $removals.Add($pe) }
                         continue
                     }

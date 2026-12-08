@@ -69,6 +69,16 @@ now captured and put back exactly); Network adapter power saving was offered on 
 (now hidden there). Also fixed after review: undo of 1.1.3 sessions for MAC randomization and process auditing would
 have failed forever (it now does what 1.1.3 did, and logs it).
 
+### Per-user policies written by 1.0.0 are no longer lost (found with the restart test)
+WinWarden 1.0.0 also wrote per-user policy values (`HKCU\Software\Policies`) into the local *User* Group Policy
+file. 1.1.1 to 1.1.3 removed those entries whenever a tweak was applied again, and Group Policy deletes a value
+whose entry disappears at its next refresh: the tweak was reported as applied but was silently undone (seen on a
+real PC: Tailored experiences, Office telemetry, Bing search suggestions, Copilot and Click to Do, applied with 1.0.0,
+lost after a 1.1.3 apply). Such a legacy entry now follows the registry and is removed only when the value is gone
+(Undo/Revert); nothing new is ever added to the User file. Verified against real Group Policy with a probe value
+(the entry, the value after `gpupdate /target:user /force`, and both after Undo). Tweaks already lost this way show
+up in *Drift check*; apply them again once.
+
 ### Accuracy and interface
 - **Wi-Fi status works in every Windows language**, also on PowerShell 7.
 - **Security audit: SMB signing** reads the effective client and server settings (Windows 11 24H2).

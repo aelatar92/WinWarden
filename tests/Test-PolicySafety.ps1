@@ -81,7 +81,18 @@ try {
     if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($m)) -cne [Convert]::ToBase64String([IO.File]::ReadAllBytes($path))) { throw 'Sync wrote incorrect machine record' }
     Sync-WinWardenPolicyFiles @($user)
     if ($warningCount -ne 1 -or $gptCalls.Count -ne 1) { throw 'Corruption did not warn or bumped GPT' }
+    # A legacy User record (WinWarden 1.0.0) follows the registry: removing it would make Group Policy delete the
+    # value just applied at its next refresh (seen on a real PC).
     [IO.File]::WriteAllBytes($u,($header + $target + $keep)); Sync-WinWardenPolicyFiles @($user)
-    if (($gptCalls -join ',') -ne 'True/False,False/True' -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($u)) -cne [Convert]::ToBase64String($header + $keep)) { throw 'User sync did not remove only the targeted legacy record' }
+    if (($gptCalls -join ',') -ne 'True/False,False/True' -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($u)) -cne [Convert]::ToBase64String($header + (Record $key 'Target' 4 @(8,0,0,0)) + $keep)) { throw 'Legacy User record not kept in step with the registry' }
+    Sync-WinWardenPolicyFiles @($user)
+    if ($gptCalls.Count -ne 2) { throw 'Unchanged legacy User record bumped gpt.ini' }
+    # Without a legacy record nothing is ever added to the User file.
+    [IO.File]::WriteAllBytes($u,($header + $keep)); Sync-WinWardenPolicyFiles @($user)
+    if ($gptCalls.Count -ne 2 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($u)) -cne [Convert]::ToBase64String($header + $keep)) { throw 'User sync added a record' }
+    # The value is gone (Undo/Revert): the legacy record goes too.
+    function Get-WinWardenRegistryState($Action) { @{ValueExists=$false} }
+    [IO.File]::WriteAllBytes($u,($header + $target + $keep)); Sync-WinWardenPolicyFiles @($user)
+    if (($gptCalls -join ',') -ne 'True/False,False/True,False/True' -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($u)) -cne [Convert]::ToBase64String($header + $keep)) { throw 'User sync did not remove only the targeted legacy record' }
     "PASS: $($bad.Count) malformed fixtures, staged writes, targeted updates and offline sync ($($PSVersionTable.PSVersion))"
 } finally { [IO.Directory]::Delete($root,$true) }
