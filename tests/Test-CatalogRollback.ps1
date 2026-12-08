@@ -74,9 +74,14 @@ if ($Section -ne 'Audit') {
     $adapters = @($adapters | Where-Object InterfaceGuid -ne $g2)
     Restore-WinWardenExecState $act ($state | ConvertTo-Json -Depth 5 | ConvertFrom-Json)
     Check (@($logs | Where-Object { $_ -match 'no longer present' }).Count -eq 1) 'Missing adapter not reported'
-    # No snapshot (1.1.3 sessions): nothing is guessed.
-    $failed = $false; try { Restore-WinWardenExecState $act ([pscustomobject]@{ Applied = $false; Captured = $null }) } catch { $failed = $true }
-    Check $failed 'Undo without an adapter snapshot must fail visibly'
+    # Sessions from 1.1.3 have no per-adapter state: undo does what 1.1.3 did (off on every adapter) and says so.
+    $writes = @(); $logs = @()
+    Restore-WinWardenExecState $act ([pscustomobject]@{ Applied = $false; Captured = $null }) | Out-Null
+    Check (@($writes).Count -eq @($adapters).Count -and -not ($writes -match 'enabled=yes')) 'Legacy undo must turn randomization off on every adapter'
+    Check (@($logs | Where-Object { $_ -match '1\.1\.3' }).Count -eq 1) 'Legacy undo not logged'
+    # A damaged snapshot is never guessed.
+    $failed = $false; try { Restore-WinWardenExecState $act ([pscustomobject]@{ Applied = $false; Captured = @([pscustomobject]@{ Guid = $g1 }) }) } catch { $failed = $true }
+    Check $failed 'Undo with an invalid adapter snapshot must fail visibly'
     # Removed (Not Present) adapters are ignored; no adapter at all is unknown and blocks apply.
     $adapters = @([pscustomobject]@{ Name = 'Lab Wi-Fi'; NdisPhysicalMedium = 9; Status = 'Up'; InterfaceGuid = $g1 },
         [pscustomobject]@{ Name = 'Old dongle'; NdisPhysicalMedium = 9; Status = 'Not Present'; InterfaceGuid = '{DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD}' })
@@ -119,6 +124,13 @@ if ($Section -ne 'RandomMac') {
         $failure = @('disable', 'enable')[($mask -shr 1)]
         Check ($writes.Count -eq 1 -and $writes[0] -match "/success:$success\b" -and $writes[0] -match "/failure:$failure\b") "Undo must restore both prior flags for mask $mask"
     }
+    # Sessions from 1.1.3 captured nothing: undo turns auditing off (what 1.1.3 did, the Windows default) and says so.
+    $writes = @(); $logs = @()
+    Restore-WinWardenExecState $audit ([pscustomobject]@{ Applied = $false; Captured = $null }) | Out-Null
+    Check ($writes.Count -eq 1 -and $writes[0] -match '/success:disable' -and $writes[0] -match '/failure:disable') 'Legacy audit undo'
+    Check (@($logs | Where-Object { $_ -match '1\.1\.3' }).Count -eq 1) 'Legacy audit undo not logged'
+    $failed = $false; try { Restore-WinWardenExecState $audit ([pscustomobject]@{ Applied = $false; Captured = 'x' }) } catch { $failed = $true }
+    Check $failed 'An invalid captured audit value must fail visibly'
     # Subcategory missing from the backup: not audited.
     $backup = @($head)
     Check ((Get-WinWardenExecState $audit).Captured -eq 0) 'Missing subcategory must read as not audited'

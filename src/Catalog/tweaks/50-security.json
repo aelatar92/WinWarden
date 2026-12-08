@@ -81,7 +81,7 @@
         { "Type": "Exec", "Label": "auditpol Process Creation",
           "Apply": "auditpol.exe /set '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' /success:enable /failure:enable | Out-Null; if ($LASTEXITCODE) { throw 'auditpol could not enable process auditing' }",
           "Capture": "Get-WinWardenAuditSetting -Guid '{0CCE922B-69AE-11D9-BED3-505054503030}'",
-          "Revert": "if ([string]$Captured -notmatch '^[0-3]$') { throw 'No captured audit setting; nothing was restored' }; $m = [int]$Captured; $s = if ($m -band 1) { 'enable' } else { 'disable' }; $f = if ($m -band 2) { 'enable' } else { 'disable' }; auditpol.exe /set '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' \"/success:$s\" \"/failure:$f\" | Out-Null; if ($LASTEXITCODE) { throw 'auditpol could not restore process auditing' }",
+          "Revert": "if ($null -eq $Captured) { Write-WinWardenLog -Component 'Undo' -Level WARN -Message 'Snapshot from WinWarden 1.1.3 or older (no captured audit setting): process creation auditing is turned off, the Windows default, as that version did.'; $m = 0 } elseif ([string]$Captured -notmatch '^[0-3]$') { throw 'Invalid captured audit setting; nothing was restored' } else { $m = [int]$Captured }; $s = if ($m -band 1) { 'enable' } else { 'disable' }; $f = if ($m -band 2) { 'enable' } else { 'disable' }; auditpol.exe /set '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' \"/success:$s\" \"/failure:$f\" | Out-Null; if ($LASTEXITCODE) { throw 'auditpol could not restore process auditing' }",
           "Test": "(Get-WinWardenAuditSetting -Guid '{0CCE922B-69AE-11D9-BED3-505054503030}') -eq 3" }
       ]
     },
