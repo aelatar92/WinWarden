@@ -387,7 +387,7 @@ tests/Host/                every tweak on a real PC (administrator, restore poin
 PSScriptAnalyzerSettings.psd1  lint rules used by CI
 .github/                   CI workflow, issue forms, pull request template
 docs/screenshots/
-SECURITY.md, CONTRIBUTING.md, CHANGELOG.md, THIRD-PARTY-NOTICES.md
+SECURITY.md, CONTRIBUTING.md, CODE_OF_CONDUCT.md, CHANGELOG.md, THIRD-PARTY-NOTICES.md
 ```
 
 ## FAQ
@@ -425,5 +425,6 @@ of their respective owners.
   [Sophia Script for Windows](https://github.com/farag2/Sophia-Script-for-Windows).
   See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for what was referenced.
 - **License:** WinWarden is released under the [MIT License](LICENSE).
-- **Contributing:** bug reports, tweak ideas and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Contributing:** bug reports, tweak ideas and pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md) and
+  the [Code of Conduct](CODE_OF_CONDUCT.md).
   Report security problems privately as described in [SECURITY.md](SECURITY.md).

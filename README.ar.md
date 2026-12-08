@@ -401,7 +401,7 @@ tests/Host/                every tweak on a real PC (administrator, restore poin
 PSScriptAnalyzerSettings.psd1  lint rules used by CI
 .github/                   CI workflow, issue forms, pull request template
 docs/screenshots/
-SECURITY.md, CONTRIBUTING.md, CHANGELOG.md, THIRD-PARTY-NOTICES.md
+SECURITY.md, CONTRIBUTING.md, CODE_OF_CONDUCT.md, CHANGELOG.md, THIRD-PARTY-NOTICES.md
 ```
 </div>
 
@@ -437,7 +437,8 @@ WinWarden غير تابعة لمايكروسوفت ولا معتمدة منها.
   [Sophia Script for Windows](https://github.com/farag2/Sophia-Script-for-Windows).
   تفاصيل ما استُفيد منه في [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 - **الترخيص:** WinWarden منشورة بترخيص [MIT](LICENSE).
-- **المساهمة:** البلاغات وأفكار التعديلات والـPull Requests مرحّب بها، انظر [CONTRIBUTING.md](CONTRIBUTING.md).
+- **المساهمة:** البلاغات وأفكار التعديلات والـPull Requests مرحّب بها، انظر [CONTRIBUTING.md](CONTRIBUTING.md)
+  و[قواعد السلوك](CODE_OF_CONDUCT.md).
   أبلغ عن المشكلات الأمنية بشكل خاص كما هو موضّح في [SECURITY.md](SECURITY.md).
 
 </div>
