@@ -15,19 +15,6 @@ function Get-WinWardenChromiumProfiles {
             Where-Object { ($_.Name -eq 'Default' -or $_.Name -like 'Profile *') -and -not (Test-WinWardenLinkItem $_) } | ForEach-Object { $_.FullName })
 }
 
-function Resolve-WinWardenUserFolder {
-    <#
-        A shell folder read from another user's registry (which that user controls) is used only when it lies inside
-        that user's profile; otherwise the default layout is used. Elevated cleaning must not follow a value pointing
-        at an administrator's or another user's data.
-    #>
-    param([string]$Value, [Parameter(Mandatory)][string]$ProfilePath, [Parameter(Mandatory)][string]$Default)
-    if ([string]::IsNullOrWhiteSpace($Value)) { return $Default }
-    try { $full = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($Value)).TrimEnd('\'); $root = [IO.Path]::GetFullPath($ProfilePath).TrimEnd('\') } catch { return $Default }
-    if ($full -ieq $root -or $full.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { return $full }
-    return $Default
-}
-
 function Test-WinWardenPathThroughLink {
     <# True when the path itself or any existing folder above it is a junction or symbolic link. #>
     param([Parameter(Mandatory)][string]$Path)
@@ -67,27 +54,8 @@ namespace WinWarden {
 }
 
 function Get-WinWardenCleanUser {
-    <#
-        The person at the keyboard. WinWarden runs elevated, and when an administrator approves the UAC
-        prompt with another account, this process's %LOCALAPPDATA% and HKCU belong to that account, not
-        to the user whose traces should be cleaned. The owner of Explorer in this session is that user.
-    #>
-    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $self = [pscustomobject]@{ Sid = $me; Profile = $env:USERPROFILE; Local = $env:LOCALAPPDATA; Roaming = $env:APPDATA; Hkcu = 'HKCU:'; Other = $false }
-    try {
-        $sess = (Get-Process -Id $PID).SessionId
-        $ex = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" -ErrorAction Stop | Where-Object { $_.SessionId -eq $sess } | Select-Object -First 1
-        if (-not $ex) { return $self }
-        $sid = (Invoke-CimMethod -InputObject $ex -MethodName GetOwnerSid -ErrorAction Stop).Sid
-        if (-not $sid -or $sid -eq $me) { return $self }
-        $prof = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction Stop).ProfileImagePath
-        if (-not $prof -or -not (Test-Path -LiteralPath "Registry::HKEY_USERS\$sid")) { return $self }
-        # Shell folders of that user (they can be redirected), with the default layout as fallback.
-        $sf = Get-ItemProperty "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders" -ErrorAction SilentlyContinue
-        $local = Resolve-WinWardenUserFolder -Value $(if ($sf) { $sf.'Local AppData' }) -ProfilePath $prof -Default (Join-Path $prof 'AppData\Local')
-        $roam = Resolve-WinWardenUserFolder -Value $(if ($sf) { $sf.AppData }) -ProfilePath $prof -Default (Join-Path $prof 'AppData\Roaming')
-        return [pscustomobject]@{ Sid = $sid; Profile = $prof; Local = $local; Roaming = $roam; Hkcu = "Registry::HKEY_USERS\$sid"; Other = $true }
-    } catch { return $self }
+    <# The person at the keyboard, whose traces are cleaned. One shared rule for every module: see Get-WinWardenSignedInUser. #>
+    return (Get-WinWardenSignedInUser)
 }
 
 function Get-WinWardenCleanTargets {

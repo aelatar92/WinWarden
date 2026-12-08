@@ -105,6 +105,9 @@ function Get-WinWardenJobRunspace {
     $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry('WinWardenSync', $global:WinWardenSync, '')))
     $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry('WinWardenConsole', $false, '')))
     $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry('ProgressPreference', 'SilentlyContinue', '')))
+    # Same as the CLI (WinWarden.ps1): a new runspace starts at 'Continue', where a failed cmdlet in an apply or
+    # undo step is only written to the error stream and the step is recorded as done.
+    $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry('ErrorActionPreference', 'Stop', '')))
     $rs = [Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($iss)
     $rs.ApartmentState = 'STA'; $rs.ThreadOptions = 'ReuseThread'
     $rs.Open()

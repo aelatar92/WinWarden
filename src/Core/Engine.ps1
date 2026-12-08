@@ -18,8 +18,15 @@ function Send-WinWardenProgress {
 function Get-WinWardenActionRoots {
     <# Expands one action into (action, userRoot) pairs according to the targets. #>
     param($Action, $Targets)
-    if (Test-WinWardenActionIsUserScoped -Action $Action) { return @($Targets | ForEach-Object { $_.Root }) }
+    # Targets with NoUser (no signed-in user: Remoting, services) never receive per-user actions.
+    if (Test-WinWardenActionIsUserScoped -Action $Action) { return @($Targets | Where-Object { -not $_.NoUser } | ForEach-Object { $_.Root }) }
     return @($null)
+}
+
+function Test-WinWardenNoUserTarget {
+    <# True when no target has a user hive to change (see Get-WinWardenUserTargets). #>
+    param($Targets)
+    return (@($Targets | Where-Object { -not $_.NoUser }).Count -eq 0)
 }
 
 #region Audit -----------------------------------------------------------------------------------
@@ -111,6 +118,11 @@ function New-WinWardenPlanCore {
     foreach ($it in $items) {
         if ($it.Kind -ne 'Tweak') { $skipped.Add([pscustomobject]@{ Id = $it.Id; Reason = "$($it.Kind) items run on demand, not in a plan" }); continue }
         if (-not $it.Supported) { $skipped.Add([pscustomobject]@{ Id = $it.Id; Reason = $it.UnsupportedReason }); continue }
+        if ((Test-WinWardenNoUserTarget -Targets $targets) -and @($it.Actions | Where-Object { Test-WinWardenActionIsUserScoped -Action $_ }).Count) {
+            # Applying only the machine-wide part would report a half-done item as done.
+            $skipped.Add([pscustomobject]@{ Id = $it.Id; Reason = 'Per-user setting, and nobody is signed in to this session (remote or service). Use -User <name> or -AllUsers.' })
+            continue
+        }
         foreach ($c in @($it.Conflicts)) {
             if ($c -and $c -in $Id) { $errors.Add("'$($it.Id)' conflicts with '$c' - select only one of them.") }
         }
@@ -198,15 +210,34 @@ function Invoke-WinWardenApply {
                         #    stored: Undo takes it from the catalog again (see Restore-WinWardenSnapshotEntries).
                         $state = Invoke-WinWardenActionVerb -Verb State -Action $a -UserRoot $root
                         $snapAction = if ($a.Type -eq 'Exec') { [pscustomobject]@{ Type = 'Exec'; Label = $a.Label } } else { $a }
-                        $userSid = if ($root) { [string](@($targets | Where-Object { $_.Root -eq $root })[0].Sid) } else { $null }
+                        # The SID lets Undo find this user's hive again even if it is loaded or mounted differently by then.
+                        $userSid = if (Test-WinWardenActionIsUserScoped -Action $a) {
+                            if ($root) { Get-WinWardenUserRootSid -UserRoot $root } else { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+                        } else { $null }
                         $entry = [pscustomobject]@{ ItemId = $it.Id; ActionIndex = $ai; UserRoot = $root; UserSid = $userSid; Type = $a.Type; Action = $snapAction; State = $state; Failed = $false }
                         Add-WinWardenSnapshotEntry -Session $session -Entry $entry
                         # 2) apply
                         Invoke-WinWardenActionVerb -Verb Apply -Action $a -UserRoot $root
+                        # 3) some types learn what else changed only while applying (features enabled as dependencies).
+                        $completed = Complete-WinWardenActionState -Action $a -State $state -UserRoot $root
+                        if ($null -ne $completed) { $entry.State = $completed; Save-WinWardenSnapshot -Session $session }
                         Add-WinWardenJournal -Session $session -Entry @{ ItemId = $it.Id; ActionIndex = $ai; UserRoot = $root; Type = $a.Type; Result = 'OK' }
                     } catch {
-                        # Marked, so Undo never runs 'Revert' code for a change that did not happen.
-                        if ($entry) { $entry.Failed = $true; Save-WinWardenSnapshot -Session $session }
+                        # Marked, so Undo never runs 'Revert' code for a change that did not happen. An Exec step with
+                        # several commands can fail after some of them changed the system: when its Test says the
+                        # change is now in place although it was not before, Undo must revert it after all.
+                        if ($entry) {
+                            $partly = $false
+                            if ($a.Type -eq 'Exec' -and $a.Test -and $entry.State.Applied -ne $true) {
+                                $partly = (Test-WinWardenExecApplied -Action $a) -eq $true
+                            }
+                            $entry.Failed = -not $partly
+                            if ($partly) {
+                                $entry | Add-Member -NotePropertyName PartlyApplied -NotePropertyValue $true -Force
+                                Write-WinWardenLog -Component 'Engine' -Level WARN -SessionId $sid -Message "$($it.Title): the step failed after part of it took effect; Undo will revert it."
+                            }
+                            Save-WinWardenSnapshot -Session $session
+                        }
                         $itemOk = $false; $errMsg = $_.Exception.Message
                         Add-WinWardenJournal -Session $session -Entry @{ ItemId = $it.Id; ActionIndex = $ai; UserRoot = $root; Type = $a.Type; Result = 'Error'; Error = $errMsg }
                         Write-WinWardenLog -Component 'Engine' -Level ERROR -SessionId $sid -Message "$($it.Title) [$($a.Type)]: $errMsg"
@@ -215,6 +246,15 @@ function Invoke-WinWardenApply {
                 $ai++
             }
             $status = if ($itemOk) { Get-WinWardenItemStatus -Item $it -Targets $targets } else { 'Error' }
+            # Every step ran without an error but detection does not see the change: something undid or blocked it
+            # (or it only takes effect after a restart). Reported as an error, never as done. The snapshot entries stay
+            # valid, so Undo still puts back whatever part did change.
+            if ($itemOk -and $status -in 'NotApplied', 'Partial' -and -not $it.RequiresReboot) {
+                $itemOk = $false
+                $errMsg = "All steps ran, but the change is not in effect (status: $status). Another program or a policy may block it."
+                Write-WinWardenLog -Component 'Engine' -Level ERROR -SessionId $sid -Message "$($it.Title): $errMsg"
+                $status = 'Error'
+            }
             if ($itemOk) { Write-WinWardenLog -Component 'Engine' -Level OK -SessionId $sid -Message "$($it.Title) -> $status" }
             $results.Add([pscustomobject]@{ Id = $it.Id; Title = $it.Title; Risk = $it.Risk; Result = $(if ($itemOk) { 'OK' } else { 'Error' }); Status = $status; Error = $errMsg })
             Send-WinWardenEvent -Data @{ Type = 'ItemDone'; Id = $it.Id; Status = $status }
@@ -245,9 +285,15 @@ function Invoke-WinWardenApply {
     } finally {
         try { Sync-WinWardenPolicyFiles -Entries $script:WinWardenSnapshot.ToArray() }
         catch { Write-WinWardenLog -Component 'Policy' -Level WARN -SessionId $sid -Message "Registry.pol not updated: $($_.Exception.Message)" }
-        if (-not $fatal -and ($items | Where-Object { $_.RestartExplorer }) -and -not ($targets | Where-Object { $_.Root })) {
-            Write-WinWardenLog -Component 'Engine' -Message 'Restarting Explorer to show the changes.'
-            Restart-WinWardenExplorer
+        if (-not $fatal -and ($items | Where-Object { $_.RestartExplorer })) {
+            if (-not ($targets | Where-Object { $_.Root -or $_.NoUser })) {
+                Write-WinWardenLog -Component 'Engine' -Message 'Restarting Explorer to show the changes.'
+                Restart-WinWardenExplorer
+            } else {
+                # Another user's Explorer (or none, remotely) must not be restarted from this elevated process: a new
+                # Explorer would start as the administrator.
+                Write-WinWardenLog -Component 'Engine' -Level WARN -SessionId $sid -Message 'Some changes show after the signed-in user signs out and back in (Explorer was not restarted).'
+            }
         }
         Dismount-WinWardenHives
     }
@@ -321,7 +367,10 @@ function Restore-WinWardenSnapshotEntries {
             }
         }
         try {
-            $r = @(Invoke-WinWardenActionVerb -Verb Restore -Action $action -State $e.State -UserRoot $e.UserRoot)
+            # Per-user entries: find the user's hive where it is now (see Resolve-WinWardenUserRoot).
+            $root = $e.UserRoot
+            if ($e.UserRoot -or $e.UserSid) { $root = Resolve-WinWardenUserRoot -UserRoot $e.UserRoot -Sid $e.UserSid }
+            $r = @(Invoke-WinWardenActionVerb -Verb Restore -Action $action -State $e.State -UserRoot $root)
             $res = if ($r -contains 'NotReverted') { 'NotReverted' } else { 'OK' }
             $out.Add([pscustomobject]@{ ItemId = $e.ItemId; EntryId = $eid; Type = $e.Type; Result = $res })
             if ($Session) { Add-WinWardenJournal -Session $Session -Entry @{ ItemId = $e.ItemId; Type = $e.Type; UserRoot = $e.UserRoot; Result = $(if ($res -eq 'OK') { 'Restored' } else { $res }) } }
@@ -547,6 +596,14 @@ function Invoke-WinWardenRepair {
         if ($it.BackupNetwork) {
             $bk = Backup-WinWardenNetworkConfig
             Update-WinWardenSession -Session $session -Set @{ Summary = @{ NetworkBackup = $bk } }
+        }
+        # Repairs cannot be undone from a snapshot: a non-Safe one gets a restore point first (catalog
+        # "NoRestorePoint": true marks the few that change nothing lasting, such as renewing the IP address).
+        # Options.NoRestorePoint is the explicit opt-out (System Protection turned off by policy, for example).
+        if ($it.Risk -ne 'Safe' -and -not $it.NoRestorePoint -and $it.Handler -ne 'CreateRestorePoint' -and -not ($Options -and $Options.NoRestorePoint)) {
+            if (-not (New-WinWardenRestorePoint -Description "WinWarden - before $($it.Title)")) {
+                throw 'Not run - safety step failed: a restore point could not be created (see the log). Fix System Protection, or run the repair again with -NoRestorePoint.'
+            }
         }
         $hp = @{ Item = $it }
         if ($Options -and (Get-Command $fn).Parameters.ContainsKey('Options')) { $hp.Options = $Options }

@@ -2,7 +2,7 @@
   "Profiles": [
     {
       "Name": "Balanced",
-      "Description": "Every recommended Safe tweak. Nothing that can break a Microsoft service.",
+      "Description": "Every recommended Safe tweak. Each one lists its side effects in the preview before anything changes.",
       "IncludeRecommended": true, "MaxRisk": "Safe"
     },
     {
@@ -13,7 +13,7 @@
     },
     {
       "Name": "Gaming",
-      "Description": "Recommended Safe tweaks plus low-latency gaming settings. Keeps Xbox services working.",
+      "Description": "Recommended tweaks up to Moderate risk plus low-latency gaming settings. Keeps Xbox services working.",
       "IncludeRecommended": true, "MaxRisk": "Moderate",
       "Add": ["Perf.GameDVR", "Perf.GPUScheduling", "UI.MouseAcceleration", "UI.StickyKeysShortcut", "Net.AdapterPowerSaving"],
       "Remove": ["Privacy.DisableDiagTrack"]

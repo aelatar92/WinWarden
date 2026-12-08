@@ -9,6 +9,7 @@
       "Id": "Browser.FirefoxTelemetry", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Firefox", "Requires": ["Firefox"],
       "Title": "Firefox: disable telemetry and studies",
       "Description": "Turns off Firefox telemetry, Shield studies, the default-browser agent and the 'Firefox account' and Pocket promotions (enterprise policies, visible in about:policies).",
+      "Warnings": ["Firefox shows 'Your browser is being managed by your organization'; these switches are locked in Firefox settings for all users of this PC."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox", "Name": "DisableTelemetry", "Value": 1 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox", "Name": "DisableFirefoxStudies", "Value": 1 },
@@ -18,8 +19,9 @@
     },
     {
       "Id": "Browser.FirefoxTracking", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Firefox", "Requires": ["Firefox"],
-      "Title": "Firefox: strict tracking protection",
-      "Description": "Enables Enhanced Tracking Protection including cryptomining and fingerprinting blockers, and sends 'Do Not Track'.",
+      "Title": "Firefox: tracking protection with cryptomining and fingerprinting blockers",
+      "Description": "Turns on Enhanced Tracking Protection with its cryptomining and fingerprinting blockers for all Firefox users of this PC.",
+      "Warnings": ["Tracking protection can break parts of some sites (sign-in, embedded videos, comments); add an exception from the shield icon in the address bar."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox\\EnableTrackingProtection", "Name": "Value", "Value": 1 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox\\EnableTrackingProtection", "Name": "Cryptomining", "Value": 1 },
@@ -30,6 +32,7 @@
       "Id": "Browser.FirefoxSponsored", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Firefox", "Requires": ["Firefox"],
       "Title": "Firefox: remove sponsored content",
       "Description": "Removes sponsored shortcuts, sponsored stories and Pocket recommendations from the new tab page, and sponsored suggestions in the address bar.",
+      "Warnings": ["The Firefox home page loses sponsored shortcuts and Pocket stories, and Firefox Suggest shows no sponsored results."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox\\FirefoxHome", "Name": "SponsoredTopSites", "Value": 0 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Mozilla\\Firefox\\FirefoxHome", "Name": "SponsoredPocket", "Value": 0 },
@@ -53,6 +56,7 @@
       "Id": "Browser.ChromeTelemetry", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Chrome", "Requires": ["Chrome"],
       "Title": "Chrome: disable usage reporting",
       "Description": "Stops usage statistics, crash reports, URL-keyed data collection and Chrome Cleanup reporting from being sent to Google (visible in chrome://policy).",
+      "Warnings": ["Chrome shows 'Managed by your organization'; these switches are locked in Chrome settings."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "MetricsReportingEnabled", "Value": 0 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "UrlKeyedAnonymizedDataCollectionEnabled", "Value": 0 },
@@ -64,6 +68,7 @@
       "Id": "Browser.ChromeAdTopics", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Chrome", "Requires": ["Chrome"],
       "Title": "Chrome: disable Privacy Sandbox ad tracking",
       "Description": "Turns off Ad Topics, site-suggested ads and ad measurement - the interest profiling Chrome builds from your browsing.",
+      "Warnings": ["Chrome shows 'Managed by your organization'. Sites still show ads, but Chrome no longer shares ad topics or measures ads for them."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "PrivacySandboxAdTopicsEnabled", "Value": 0 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "PrivacySandboxSiteEnabledAdsEnabled", "Value": 0 },
@@ -75,6 +80,7 @@
       "Id": "Browser.ChromeAI", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Chrome", "Requires": ["Chrome"],
       "Title": "Chrome: disable Gemini and AI features",
       "Description": "Disables Gemini in Chrome, AI mode, 'Help me write', AI history search, tab compare, the on-device AI model and other generative features.",
+      "Warnings": ["Chrome shows 'Managed by your organization'; Gemini in Chrome, Help me write, AI history search, tab compare and DevTools AI assistance are unavailable."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "GeminiSettings", "Value": 1 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "AIModeSettings", "Value": 1 },
@@ -97,6 +103,7 @@
       "Id": "Browser.ChromeDoH", "Kind": "Tweak", "Risk": "Safe", "Group": "Chrome", "Requires": ["Chrome"],
       "Title": "Chrome: encrypted DNS when available",
       "Description": "Chrome upgrades to DNS over HTTPS automatically whenever your DNS provider supports it.",
+      "Warnings": ["Chrome uses encrypted DNS only when your DNS provider supports it, and turns it off by itself on networks with parental controls or company DNS filtering."],
       "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome", "Name": "DnsOverHttpsMode", "Kind": "String", "Value": "automatic" } ]
     },
 
@@ -104,6 +111,7 @@
       "Id": "Browser.BraveBloat", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Brave", "Requires": ["Brave"],
       "Title": "Brave: remove crypto and extras",
       "Description": "Disables Brave Rewards, Wallet, VPN, Talk, News and the Leo AI chat.",
+      "Warnings": ["Brave shows 'Managed by your organization'; Rewards, Wallet, VPN, Talk, News and Leo AI are unavailable."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave", "Name": "BraveRewardsDisabled", "Value": 1 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave", "Name": "BraveWalletDisabled", "Value": 1 },
@@ -117,6 +125,7 @@
       "Id": "Browser.BraveTelemetry", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Brave", "Requires": ["Brave"],
       "Title": "Brave: disable usage reporting",
       "Description": "Turns off Brave's privacy-preserving product analytics (P3A), daily usage ping and crash reports.",
+      "Warnings": ["Brave no longer sends its privacy-preserving usage statistics (P3A) and daily usage ping."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave", "Name": "BraveP3AEnabled", "Value": 0 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\BraveSoftware\\Brave", "Name": "BraveStatsPingEnabled", "Value": 0 },

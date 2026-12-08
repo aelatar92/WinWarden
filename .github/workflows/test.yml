@@ -14,7 +14,7 @@ jobs:
     name: Windows PowerShell 5.1 (full suite + build)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0, pinned by SHA
       - name: Run the test suite (builds dist\ and tests the single-file script too)
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-WinWarden.ps1
@@ -39,7 +39,7 @@ jobs:
     name: PowerShell 7 (full suite + build + dry run)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0, pinned by SHA
       - name: Every script parses
         shell: pwsh
         run: |
@@ -64,11 +64,11 @@ jobs:
     name: PSScriptAnalyzer
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0, pinned by SHA
       - name: Analyze (fails on any finding except reviewed best-effort empty catch blocks)
         shell: pwsh
         run: |
-          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force -SkipPublisherCheck
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force -SkipPublisherCheck   # pinned: a new analyzer rule must not break CI unannounced
           $r = foreach ($p in 'src', 'build', 'tests') { Invoke-ScriptAnalyzer -Path $p -Recurse -Settings ./PSScriptAnalyzerSettings.psd1 }
           $r | Sort-Object Severity, ScriptName, Line | Format-Table Severity, RuleName, ScriptName, Line, Message -AutoSize -Wrap
           $blocking = @($r | Where-Object RuleName -ne 'PSAvoidUsingEmptyCatchBlock')

@@ -12,10 +12,27 @@
 $script:WinWardenRepo = 'aelatar92/WinWarden'
 
 function Compare-WinWardenVersion {
-    <# -1 if A < B, 0 if equal, 1 if A > B. Accepts 'v1.2.3', '1.2.3' and suffixes such as '1.2.0-beta.1' (ignored). #>
+    <#
+        -1 if A < B, 0 if equal, 1 if A > B. Accepts 'v1.2.3', '1.2.3' and pre-release suffixes such as
+        '1.2.0-beta.1': a pre-release is lower than the release with the same number (1.2.0-beta.1 < 1.2.0).
+        Two pre-releases of the same number compare by their suffix text.
+    #>
     param([Parameter(Mandatory)][string]$A, [Parameter(Mandatory)][string]$B)
     $va = ConvertTo-WinWardenVersion $A; $vb = ConvertTo-WinWardenVersion $B
-    return $va.CompareTo($vb)
+    $c = $va.CompareTo($vb)
+    if ($c -ne 0) { return [Math]::Sign($c) }
+    $pa = Get-WinWardenVersionSuffix $A; $pb = Get-WinWardenVersionSuffix $B
+    if ($pa -eq $pb) { return 0 }
+    if (-not $pa) { return 1 }
+    if (-not $pb) { return -1 }
+    return [Math]::Sign([string]::CompareOrdinal($pa, $pb))
+}
+
+function Get-WinWardenVersionSuffix {
+    param([string]$Text)
+    $m = [regex]::Match($Text.Trim(), '^[vV]?\d+(?:\.\d+){1,3}-(.+)$')
+    if ($m.Success) { return $m.Groups[1].Value }
+    return ''
 }
 
 function ConvertTo-WinWardenVersion {

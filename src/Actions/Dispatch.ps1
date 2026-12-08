@@ -34,6 +34,18 @@ function Invoke-WinWardenActionVerb {
     }
 }
 
+function Complete-WinWardenActionState {
+    <#
+        Optional per-type hook run right after a successful apply: returns the snapshot state extended with what
+        the apply changed besides the target itself (Complete-WinWarden<Type>State), or $null when the type has
+        nothing to add.
+    #>
+    param([Parameter(Mandatory)]$Action, $State, [string]$UserRoot)
+    $fn = "Complete-WinWarden$($Action.Type)State"
+    if (-not (Get-Command $fn -CommandType Function -ErrorAction SilentlyContinue)) { return $null }
+    return (& $fn -Action $Action -State $State -UserRoot $UserRoot)
+}
+
 function Get-WinWardenActionDefaultState {
     <# Fallback state for Revert when no snapshot exists. $null = cannot revert this action safely. #>
     param($Action, [string]$UserRoot)

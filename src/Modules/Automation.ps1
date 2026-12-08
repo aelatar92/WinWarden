@@ -37,8 +37,20 @@ function Install-WinWardenBin {
     return $dest
 }
 
+function Get-WinWardenTaskUserId {
+    <#
+        DOMAIN\user of the person signed in to this session. Tasks that run at sign-in belong to that person,
+        not to an administrator account the process was elevated with, and never to the account of a service
+        or remoting session (nobody signed in: refused).
+    #>
+    $u = Get-WinWardenSignedInUser
+    if (-not $u.Interactive) { throw 'Nobody is signed in to this session, so there is no user to run the task for.' }
+    try { return ([Security.Principal.SecurityIdentifier]$u.Sid).Translate([Security.Principal.NTAccount]).Value }
+    catch { throw "The account of $($u.UserName) could not be resolved: $($_.Exception.Message)" }
+}
+
 function New-WinWardenTaskPrincipal {
-    $user = "$env:USERDOMAIN\$env:USERNAME"
+    $user = Get-WinWardenTaskUserId
     return (New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest)
 }
 
@@ -93,11 +105,37 @@ function Get-WinWardenActiveItems {
     return [string[]]@($active | ForEach-Object { $_ })
 }
 
+function Remove-WinWardenTask {
+    <# Stops and deletes one WinWarden scheduled task; a task that is not there is already the wanted result. #>
+    param([Parameter(Mandatory)][string]$Name)
+    # Read-only probe: "not found" is the normal answer when the task was never registered or is already gone.
+    $t = Get-ScheduledTask -TaskPath '\WinWarden\' -TaskName $Name -ErrorAction SilentlyContinue
+    if (-not $t) { return }
+    if ($t.State -eq 'Running') {
+        try { Stop-ScheduledTask -TaskPath '\WinWarden\' -TaskName $Name -ErrorAction Stop }
+        catch { Write-WinWardenLog -Component 'Automation' -Level WARN -Message "Task '$Name' did not stop: $($_.Exception.Message)" }
+    }
+    Unregister-ScheduledTask -TaskPath '\WinWarden\' -TaskName $Name -Confirm:$false -ErrorAction Stop
+    if (Get-ScheduledTask -TaskPath '\WinWarden\' -TaskName $Name -ErrorAction SilentlyContinue) { throw "Scheduled task '$Name' is still registered." }
+    Remove-WinWardenTaskFolder
+}
+
+function Remove-WinWardenTaskFolder {
+    <# Deletes the \WinWarden\ task folder once its last task is gone (Register-ScheduledTask created it). #>
+    $svc = New-Object -ComObject Schedule.Service
+    $svc.Connect()
+    $folder = try { $svc.GetFolder('\WinWarden') } catch { $null }   # not there: nothing to delete
+    if (-not $folder) { return }
+    if ($folder.GetTasks(1).Count -gt 0 -or $folder.GetFolders(0).Count -gt 0) { return }   # 1 = include hidden tasks
+    try { $svc.GetFolder('\').DeleteFolder('WinWarden', 0) }
+    catch { Write-WinWardenLog -Component 'Automation' -Level WARN -Message "The empty task folder \WinWarden\ could not be deleted: $($_.Exception.Message)" }
+}
+
 function Register-WinWardenReapplyTask {
     $entry = Install-WinWardenBin
-    New-Item -Path 'HKLM:\SOFTWARE\WinWarden' -Force -ErrorAction SilentlyContinue | Out-Null
-    Set-ItemProperty -Path 'HKLM:\SOFTWARE\WinWarden' -Name LastBuild -Value ([int](Get-WinWardenSystemInfo).Build) -Type DWord
-    $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+    if (-not (Test-Path 'HKLM:\SOFTWARE\WinWarden')) { New-Item -Path 'HKLM:\SOFTWARE\WinWarden' -Force -ErrorAction Stop | Out-Null }
+    Set-ItemProperty -Path 'HKLM:\SOFTWARE\WinWarden' -Name LastBuild -Value ([int](Get-WinWardenSystemInfo).Build) -Type DWord -ErrorAction Stop
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User (Get-WinWardenTaskUserId)
     $trigger.Delay = 'PT2M'
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1)
     Register-ScheduledTask -TaskPath '\WinWarden\' -TaskName 'Reapply after upgrade' -Action (New-WinWardenPowerShellAction -File $entry -Arguments '-ReapplyIfUpgraded') `
@@ -105,8 +143,14 @@ function Register-WinWardenReapplyTask {
 }
 
 function Unregister-WinWardenReapplyTask {
-    Unregister-ScheduledTask -TaskPath '\WinWarden\' -TaskName 'Reapply after upgrade' -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-ItemProperty -Path 'HKLM:\SOFTWARE\WinWarden' -Name LastBuild -ErrorAction SilentlyContinue
+    Remove-WinWardenTask -Name 'Reapply after upgrade'
+    # The key only holds LastBuild for this task: remove it too, so no WinWarden key is left behind.
+    $k = 'HKLM:\SOFTWARE\WinWarden'
+    if (Test-Path $k) {
+        if ($null -ne (Get-ItemProperty -Path $k -Name LastBuild -ErrorAction SilentlyContinue)) { Remove-ItemProperty -Path $k -Name LastBuild -ErrorAction Stop }   # read-only probe first
+        $key = Get-Item -Path $k
+        if ($key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0) { Remove-Item -Path $k -Force -ErrorAction Stop }
+    }
 }
 
 function Invoke-WinWardenReapplyIfUpgraded {
@@ -179,7 +223,7 @@ function Register-WinWardenMonitorTask {
     $file = Join-Path (Get-WinWardenBinPath) (($Name -replace ' ', '') + '.ps1')
     $script:WinWardenMonitorScripts[$Name] | Set-Content -LiteralPath $file -Encoding UTF8
     if ($Name -eq 'Connection Monitor') {
-        $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User (Get-WinWardenTaskUserId)
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
     } else {
         $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At '10:00'
@@ -192,18 +236,11 @@ function Register-WinWardenMonitorTask {
 
 function Unregister-WinWardenMonitorTask {
     param([Parameter(Mandatory)][string]$Name)
-    Stop-ScheduledTask -TaskPath '\WinWarden\' -TaskName $Name -ErrorAction SilentlyContinue
-    Unregister-ScheduledTask -TaskPath '\WinWarden\' -TaskName $Name -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-WinWardenTask -Name $Name
 }
 #endregion
 
 #region Network helpers -------------------------------------------------------------------------
-function Get-WinWardenCurrentSsid {
-    <# Name of the Wi-Fi profile in use (not the SSID: netsh commands take the profile name, which can differ). #>
-    $c = Get-WinWardenWlanConnection
-    if ($c) { return $c.Profile }
-    return $null
-}
 
 function Get-WinWardenAllUserWifiProfileNames {
     <#
@@ -229,9 +266,40 @@ function Get-WinWardenNetworkBackups {
             Name = $d.Name; Path = $d.FullName
             Created = $(if ($cfg) { [string]$cfg.Created } else { '' })
             Adapters = $(if ($cfg) { @($cfg.Adapters).Count } else { 0 })
-            WifiProfiles = @(Get-ChildItem -LiteralPath (Join-Path $d.FullName 'wifi') -Filter *.xml -ErrorAction SilentlyContinue).Count
+            WifiProfiles = @(Get-ChildItem -LiteralPath (Join-Path $d.FullName 'wifi') -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.xml(\.dpapi)?$' }).Count
         }
     }
+}
+
+$script:WinWardenWifiEntropy = [Text.Encoding]::UTF8.GetBytes('WinWarden Wi-Fi backup v1')
+
+function Protect-WinWardenWifiExport {
+    <#
+        'netsh wlan export key=clear' writes each Wi-Fi key in clear text. Each file is encrypted with DPAPI
+        (LocalMachine scope: any administrator of THIS PC can restore it, a copy on another PC is unreadable)
+        to <name>.xml.dpapi, and the clear file is overwritten and deleted.
+    #>
+    param([Parameter(Mandatory)][string]$Folder)
+    Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue   # already loaded in PowerShell 7
+    foreach ($f in Get-ChildItem -LiteralPath $Folder -Filter *.xml -File) {
+        $bytes = [IO.File]::ReadAllBytes($f.FullName)
+        $enc = [Security.Cryptography.ProtectedData]::Protect($bytes, $script:WinWardenWifiEntropy, [Security.Cryptography.DataProtectionScope]::LocalMachine)
+        [IO.File]::WriteAllBytes("$($f.FullName).dpapi", $enc)
+        [IO.File]::WriteAllBytes($f.FullName, (New-Object byte[] $bytes.Length))
+        Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop
+        [Array]::Clear($bytes, 0, $bytes.Length)
+    }
+}
+
+function Unprotect-WinWardenWifiFile {
+    <# Decrypts one <name>.xml.dpapi to a clear .xml next to it and returns its path; the caller deletes it. #>
+    param([Parameter(Mandatory)][string]$Path)
+    Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue   # already loaded in PowerShell 7
+    $clear = $Path -replace '\.dpapi$', ''
+    $bytes = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($Path), $script:WinWardenWifiEntropy, [Security.Cryptography.DataProtectionScope]::LocalMachine)
+    [IO.File]::WriteAllBytes($clear, $bytes)
+    [Array]::Clear($bytes, 0, $bytes.Length)
+    return $clear
 }
 
 function Backup-WinWardenNetworkConfig {
@@ -302,13 +370,13 @@ function Register-WinWardenDriftTask {
     <# Daily + at sign-in: detect tweaks that were reverted and notify. Re-applying stays the user's decision. #>
     $entry = Install-WinWardenBin
     $t1 = New-ScheduledTaskTrigger -Daily -At '11:00'
-    $t2 = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"; $t2.Delay = 'PT5M'
+    $t2 = New-ScheduledTaskTrigger -AtLogOn -User (Get-WinWardenTaskUserId); $t2.Delay = 'PT5M'
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
     Register-ScheduledTask -TaskPath '\WinWarden\' -TaskName 'Drift Guard' -Action (New-WinWardenPowerShellAction -File $entry -Arguments '-DriftCheck -Notify -Silent') `
         -Trigger @($t1, $t2) -Principal (New-WinWardenTaskPrincipal) -Settings $settings -Description 'WinWarden: detect privacy tweaks reverted by Windows' -Force | Out-Null
 }
 
-function Unregister-WinWardenDriftTask { Unregister-ScheduledTask -TaskPath '\WinWarden\' -TaskName 'Drift Guard' -Confirm:$false -ErrorAction SilentlyContinue }
+function Unregister-WinWardenDriftTask { Remove-WinWardenTask -Name 'Drift Guard' }
 #endregion
 
 #region State helpers for catalog Exec items (Capture -> Revert puts back the previous value) -----------
@@ -360,7 +428,8 @@ function Set-WinWardenWlanCost {
         if (-not $c) { throw 'Could not identify the active Wi-Fi profile; nothing was changed.' }
         $ProfileName = $c.Profile
     }
-    $out = & netsh.exe wlan set profileparameter name="$ProfileName" cost=$Cost 2>&1
+    # Continue inside: under Stop, Windows PowerShell 5.1 turns netsh's stderr into an error before the exit code is read.
+    $out = & { $ErrorActionPreference = 'Continue'; & netsh.exe wlan set profileparameter name="$ProfileName" cost=$Cost 2>&1 }
     if ($LASTEXITCODE -ne 0) { throw "netsh could not change the Wi-Fi profile '$ProfileName': $out" }
 }
 
@@ -382,6 +451,66 @@ function Set-WinWardenFirewallProfileValues {
     }
 }
 
+function Get-WinWardenFirewallLoggingState {
+    <# What Net.FirewallLogging changes, per profile: LogBlocked and the log size. #>
+    return [pscustomobject]@{
+        LogBlocked = Get-WinWardenFirewallProfileValues -Property LogBlocked
+        LogMaxSizeKilobytes = Get-WinWardenFirewallProfileValues -Property LogMaxSizeKilobytes
+    }
+}
+
+function Restore-WinWardenFirewallLogging {
+    <#
+        Puts LogBlocked and the log size back per profile, then reads them back. Snapshots from WinWarden 1.1.3 and
+        older hold only LogBlocked (the size then goes back to 4096 KB, the Windows default).
+    #>
+    param($Captured)
+    $isNew = $Captured -and $Captured.PSObject.Properties['LogMaxSizeKilobytes']
+    $blocked = if ($isNew) { $Captured.LogBlocked } else { $Captured }
+    $size = if ($isNew) { $Captured.LogMaxSizeKilobytes } else { $null }
+    foreach ($name in 'Domain', 'Private', 'Public') {
+        $lb = if ($blocked -and $blocked.$name) { [string]$blocked.$name } else { 'False' }
+        $kb = if ($size -and $size.$name) { [uint64]$size.$name } else { [uint64]4096 }
+        Set-NetFirewallProfile -Name $name -LogBlocked $lb -LogMaxSizeKilobytes $kb -ErrorAction Stop
+        $now = Get-NetFirewallProfile -Name $name -ErrorAction Stop
+        if ([string]$now.LogBlocked -ne $lb -or [uint64]$now.LogMaxSizeKilobytes -ne $kb) {
+            throw "Firewall profile $name logging is LogBlocked=$($now.LogBlocked), size=$($now.LogMaxSizeKilobytes) KB after undo; expected $lb, $kb KB."
+        }
+    }
+}
+
+function Get-WinWardenReservedStorageState {
+    <# Reserved storage state plus the registry value Set-WindowsReservedStorageState leaves behind (MiscPolicyInfo). #>
+    $k = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\ReserveManager' -ErrorAction Stop
+    return [pscustomobject]@{
+        State          = [string](Get-WindowsReservedStorageState -ErrorAction Stop).ReservedStorageState
+        MiscPolicyInfo = $(if ($k.GetValueNames() -contains 'MiscPolicyInfo') { [int]$k.GetValue('MiscPolicyInfo') } else { $null })
+    }
+}
+
+function Restore-WinWardenReservedStorage {
+    <#
+        Turns reserved storage on again, then puts MiscPolicyInfo back as it was (Set-WindowsReservedStorageState
+        writes it; it did not exist before on a default install). Verified by reading both back.
+    #>
+    param($Captured)
+    $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\ReserveManager'
+    Set-WindowsReservedStorageState -State Enabled -ErrorAction Stop
+    if ($Captured -and $Captured.PSObject.Properties['MiscPolicyInfo']) {
+        $k = Get-Item -LiteralPath $key -ErrorAction Stop
+        if ($null -eq $Captured.MiscPolicyInfo) {
+            if ($k.GetValueNames() -contains 'MiscPolicyInfo') { Remove-ItemProperty -LiteralPath $key -Name MiscPolicyInfo -ErrorAction Stop }
+        } else {
+            Set-ItemProperty -LiteralPath $key -Name MiscPolicyInfo -Value ([int]$Captured.MiscPolicyInfo) -Type DWord -ErrorAction Stop
+        }
+    }
+    $now = Get-WinWardenReservedStorageState
+    if ($now.State -ne 'Enabled') { throw "Reserved storage is '$($now.State)' after undo, expected Enabled." }
+    if ($Captured -and $Captured.PSObject.Properties['MiscPolicyInfo'] -and $now.MiscPolicyInfo -ne $Captured.MiscPolicyInfo) {
+        throw "MiscPolicyInfo is '$($now.MiscPolicyInfo)' after undo, expected '$($Captured.MiscPolicyInfo)'."
+    }
+}
+
 function Get-WinWardenNetbiosOptions {
     <# NetbiosOptions per network interface (missing value = 0, "use DHCP setting"). #>
     $h = [ordered]@{}
@@ -396,7 +525,7 @@ function Restore-WinWardenNetbiosOptions {
     param($Previous)
     foreach ($k in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces' -ErrorAction Stop) {
         $v = if ($Previous -and $null -ne $Previous.($k.PSChildName)) { [int]$Previous.($k.PSChildName) } else { 0 }
-        Set-ItemProperty -LiteralPath $k.PSPath -Name NetbiosOptions -Value $v -Type DWord
+        Set-ItemProperty -LiteralPath $k.PSPath -Name NetbiosOptions -Value $v -Type DWord -ErrorAction Stop
     }
 }
 

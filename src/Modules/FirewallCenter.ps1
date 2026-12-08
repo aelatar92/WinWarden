@@ -80,7 +80,10 @@ function Set-WinWardenAppFirewall {
     if ($Mode -eq 'Remove') {
         $map = Get-WinWardenFirewallRuleMap
         $ours = @(Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'WinWarden - *' -and $map[$_.Name] -and $map[$_.Name] -ieq $full })
-        foreach ($r in $ours) { Remove-NetFirewallRule -Name $r.Name -ErrorAction SilentlyContinue }
+        foreach ($r in $ours) {
+            try { Remove-NetFirewallRule -Name $r.Name -ErrorAction Stop }
+            catch { Write-WinWardenLog -Component 'Firewall' -Level ERROR -Message "Could not remove rule '$($r.DisplayName)': $($_.Exception.Message)"; throw }
+        }
         Write-WinWardenLog -Component 'Firewall' -Level OK -Message "Removed $($ours.Count) WinWarden rule(s) for $file."
         return [pscustomobject]@{ Removed = $ours.Count }
     }
@@ -150,13 +153,18 @@ function New-WinWardenLockdownRule {
         $hash = [BitConverter]::ToString([Security.Cryptography.SHA1]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($Program.ToLowerInvariant()))).Replace('-', '').Substring(0, 8)
         $name = "WinWarden - Lockdown allow $([IO.Path]::GetFileName($Program)) ($hash)"
     }
+    # Read-only probe: "no rule with this name" is the normal answer.
     if (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue) { return }
-    $p = @{ DisplayName = $name; Group = $script:WinWardenLockdownGroup; Direction = 'Outbound'; Action = 'Allow'; Profile = 'Any'; ErrorAction = 'SilentlyContinue' }
+    $p = @{ DisplayName = $name; Group = $script:WinWardenLockdownGroup; Direction = 'Outbound'; Action = 'Allow'; Profile = 'Any'; ErrorAction = 'Stop' }
     if ($Service) { if (-not $AnyProgram) { $p.Program = "$env:SystemRoot\System32\svchost.exe" }; $p.Service = $Service }
     elseif ($Program -eq 'System') { $p.Program = 'System' }
     elseif (Test-Path -LiteralPath $Program -PathType Container) { return }
     else { $p.Program = $Program }
-    New-NetFirewallRule @p | Out-Null
+    try { New-NetFirewallRule @p | Out-Null }
+    catch {
+        Write-WinWardenLog -Component 'Firewall' -Level ERROR -Message "Could not create the Lockdown allow rule '$name': $($_.Exception.Message)"
+        throw
+    }
 }
 
 # VPN clients and chat/meeting apps that Lockdown cuts off unless they are on the allow list. Detection only
@@ -183,11 +191,27 @@ function Get-WinWardenLockdownImpact {
 }
 
 function Enable-WinWardenLockdown {
-    foreach ($prog in Get-WinWardenLockdownAllowList) { New-WinWardenLockdownRule -Program $prog }
-    foreach ($svc in $script:WinWardenLockdownServices) { if (Get-Service -Name $svc -ErrorAction SilentlyContinue) { New-WinWardenLockdownRule -Service $svc } }
-    # Defender by its service, not only its path: MsMpEng.exe moves to a new versioned folder with every platform
-    # update, and a path rule would stop signature updates until Lockdown is applied again.
-    if (Get-Service -Name WinDefend -ErrorAction SilentlyContinue) { New-WinWardenLockdownRule -Service 'WinDefend' -AnyProgram }
+    <#
+        The allow rules protect the user: without them, Block cuts DNS, DHCP and Windows Update. So every rule
+        is created and checked first; if one is missing, the rules made so far are removed and outbound
+        traffic is NOT blocked.
+    #>
+    try {
+        foreach ($prog in Get-WinWardenLockdownAllowList) { New-WinWardenLockdownRule -Program $prog }
+        # Read-only probe: services that do not exist on this edition are simply not allowed.
+        foreach ($svc in $script:WinWardenLockdownServices) { if (Get-Service -Name $svc -ErrorAction SilentlyContinue) { New-WinWardenLockdownRule -Service $svc } }
+        # Defender by its service, not only its path: MsMpEng.exe moves to a new versioned folder with every platform
+        # update, and a path rule would stop signature updates until Lockdown is applied again.
+        if (Get-Service -Name WinDefend -ErrorAction SilentlyContinue) { New-WinWardenLockdownRule -Service 'WinDefend' -AnyProgram }
+        foreach ($core in 'Dnscache', 'Dhcp') {
+            if (-not (Get-NetFirewallRule -DisplayName "WinWarden - Lockdown allow service $core" -ErrorAction SilentlyContinue)) { throw "The allow rule for the $core service is missing." }
+        }
+    } catch {
+        Write-WinWardenLog -Component 'Firewall' -Level ERROR -Message "Lockdown not enabled - the allow rules could not be created: $($_.Exception.Message)"
+        try { Get-NetFirewallRule -Group $script:WinWardenLockdownGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop }
+        catch { Write-WinWardenLog -Component 'Firewall' -Level WARN -Message "Some Lockdown allow rules were left in place: $($_.Exception.Message)" }
+        throw
+    }
     Set-NetFirewallProfile -All -DefaultOutboundAction Block -ErrorAction Stop
     Write-WinWardenLog -Component 'Firewall' -Level WARN -Message 'Lockdown ON: outbound traffic is blocked except for allowed programs and core Windows services. VPN clients and chat apps must be added to the allow list.'
 }
@@ -196,7 +220,12 @@ function Disable-WinWardenLockdown {
     <# -Previous: DefaultOutboundAction per profile from before Lockdown (Get-WinWardenFirewallProfileValues). #>
     param($Previous)
     Set-WinWardenFirewallProfileValues -Property DefaultOutboundAction -Previous $Previous -Default NotConfigured
-    Get-NetFirewallRule -Group $script:WinWardenLockdownGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+    # Read-only probe for the group (none = nothing to remove); removal itself stops on errors.
+    $rules = @(Get-NetFirewallRule -Group $script:WinWardenLockdownGroup -ErrorAction SilentlyContinue)
+    if ($rules.Count) {
+        try { $rules | Remove-NetFirewallRule -ErrorAction Stop }
+        catch { Write-WinWardenLog -Component 'Firewall' -Level ERROR -Message "Lockdown allow rules not removed: $($_.Exception.Message)"; throw }
+    }
     Write-WinWardenLog -Component 'Firewall' -Level OK -Message "Lockdown OFF: outbound behaviour restored$(if ($Previous) { ' to what each profile had before' } else { ' to the Windows default' })."
 }
 

@@ -43,8 +43,15 @@ function Invoke-WinWardenCode {
 function Get-WinWardenExecState {
     param([Parameter(Mandatory)]$Action, [string]$UserRoot)
     $captured = $null; $captureFailed = $false
-    # A Capture that fails is recorded: Undo must then leave the setting alone instead of running Revert on a guess.
-    if ($Action.Capture) { try { $captured = Invoke-WinWardenCode -Code $Action.Capture 2>$null } catch { $captured = $null; $captureFailed = $true } }
+    if ($Action.Capture) {
+        # A Capture that fails is recorded and logged: Undo then leaves the setting alone instead of running Revert on a guess.
+        try { $captured = Invoke-WinWardenCode -Code $Action.Capture 2>$null }
+        catch {
+            $captured = $null; $captureFailed = $true
+            $label = if ($Action.Label) { $Action.Label } else { 'command' }
+            Write-WinWardenLog -Component 'Exec' -Level WARN -Message "$label : could not read the current value before the change ($($_.Exception.Message)); Undo will leave this setting as it is."
+        }
+    }
     [pscustomobject]@{ Applied = (Test-WinWardenExecApplied -Action $Action); Captured = $captured; CaptureFailed = $captureFailed }
 }
 function Test-WinWardenExecApplied {
@@ -52,8 +59,11 @@ function Test-WinWardenExecApplied {
     if (-not $Action.Test) { return $null }
     # Errors from status checks (e.g. DISM without elevation) mean "unknown", not a failure worth reporting.
     try { $r = @(Invoke-WinWardenCode -Code $Action.Test 2>$null) } catch { return $null }
-    # Several results (e.g. one per adapter) mean applied only when every one is true, not when there is any output.
-    if ($r.Count -eq 0) { return $false }
+    # $null means "cannot tell here" (not connected to Wi-Fi, no such adapter): kept as $null (status Unknown)
+    # instead of $false, which reported "not applied" after a successful apply. Several results (e.g. one per
+    # adapter) mean applied only when every known one is true, not when there is any output.
+    $r = @($r | Where-Object { $null -ne $_ })
+    if ($r.Count -eq 0) { return $null }
     return (@($r | Where-Object { -not $_ }).Count -eq 0)
 }
 function Invoke-WinWardenExecApply { param([Parameter(Mandatory)]$Action, [string]$UserRoot) Invoke-WinWardenCode -Code $Action.Apply -Strict | Out-Null }
@@ -162,6 +172,7 @@ function Test-WinWardenAppxRemoveApplied {
 }
 function Invoke-WinWardenAppxRemoveApply {
     param([Parameter(Mandatory)]$Action, [string]$UserRoot)
+    # A package that could not be removed fails the item, so the result never reports a removal that did not happen.
     Remove-WinWardenAppxPackages -Names @($Action.Packages) -Provisioned:([bool]$Action.Provisioned) -ThrowOnError | Out-Null
 }
 function Restore-WinWardenAppxRemoveState {

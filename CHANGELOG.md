@@ -1,48 +1,69 @@
 # Changelog
 
-## 1.1.4 - second full code review
+## 1.1.4 - undo integrity, the signed-in user and a second full code review
 
-A second review of the whole code base, with every fix covered by a regression test (PowerShell 5.1 and 7).
-Nothing here changes what a tweak does; it changes how exactly WinWarden undoes it, reports it and protects its files.
+Two independent reviews of 1.1.3 (the 2026-12-04 audit and a second full code review), merged into one release. Every
+fix has a regression test (Windows PowerShell 5.1 and PowerShell 7). Risk impact: nothing here changes what a tweak
+sets; it changes how exactly WinWarden undoes it, reports it, where per-user settings go and how it protects its files.
 
 ### Undo and rollback
-- **Undo only reports an item as restored when every step worked.** A step that fails during a rollback is now
-  reported as *RollbackIncomplete* instead of *RolledBack*; Undo All continues with independent sessions and stops
-  on a session it cannot read.
-- **Snapshots and sessions are written atomically** (temporary file in the same folder, then replace). A truncated
-  journal line is skipped; a damaged snapshot is reported instead of being treated as empty.
-- **Registry text that looks like a date is kept exactly** (it used to come back reformatted in PowerShell 7), and
-  sessions are ordered in UTC so daylight saving time cannot reorder them.
-- **New exit code `4`**: undo finished, but some changes stay on purpose (removed apps, or no safe default).
-- **Undo without a snapshot no longer turns off LSA protection or Memory integrity**, and SMB signing returns to
-  "not set" instead of being written as 0.
-- **Random MAC address:** Undo restores each Wi-Fi adapter to its own previous state (it used to turn randomization
-  off on every adapter). **Process creation auditing:** Undo restores the previous success and failure flags.
-  **Metered Wi-Fi:** Undo restores the network that was changed, even when another one is connected now, and
-  nothing is changed when the current cost cannot be read.
+- **Undo only reports an item as restored when every step worked.** An item with a failed step stays in effect in
+  History, drift checks and *Undo all*, is listed in the result (`StillApplied`) and in the log, and a second undo
+  retries only the steps that failed (steps already restored are remembered, so an Exec `Revert` never runs twice).
+  A rollback that cannot restore everything ends as *RollbackIncomplete* (not *RolledBack*) and stays undoable.
+  *Undo all* continues with independent sessions and stops on a session it cannot read.
+- **Restores are verified.** Registry restores read the value back and fail when it differs from the snapshot.
+  Service, firewall rule, firewall group, firewall rule state and DNS restores no longer hide errors; a rule or
+  network adapter that no longer exists is reported as "not reverted". DNS finds the adapter by its GUID.
+- **An item whose steps all ran but whose change is not in effect** (blocked by a policy or another program) is
+  reported as an error, never as applied.
+- **A *Revert* that falls back to catalog defaults** reports `CompletedWithErrors` and a failure count when a step
+  fails, so the CLI exits with 1. **New exit code `4`**: undo finished, but some changes stay on purpose (removed apps,
+  or no safe default).
+- **Undo without a snapshot never weakens security:** LSA protection, Memory integrity and SMB signing are left as
+  they are (their Windows default depends on the build).
+- **Snapshots and sessions are written atomically.** A truncated journal line is skipped; a damaged snapshot is
+  reported instead of being treated as empty. Registry text that looks like a date is kept exactly (PowerShell 7),
+  and sessions are ordered in UTC.
+- **Random MAC address:** state read from the WLAN service's registry value instead of localized `netsh` text; Undo
+  restores each Wi-Fi adapter to its own previous state and reports an adapter that is gone.
+  **Process creation auditing:** read with `auditpol /backup` (same in every Windows language); Undo restores the
+  previous success and failure flags. **Hibernation:** Undo puts `HibernateEnabled` back exactly and is verified.
+  **Metered Wi-Fi:** Undo restores the network that was changed, even when another one is connected now, and nothing
+  is changed when the current cost cannot be read.
+
+### Per-user settings: always the signed-in user
+- **Elevating with another administrator account** (a standard user approves UAC with an admin password): per-user
+  tweaks now go to the hive of the user who owns Explorer in the session, not to the administrator. The same rule is
+  shared by the Privacy Cleaner and the startup manager (`Get-WinWardenSignedInUser`), and Explorer is not restarted
+  from the elevated process in that case.
+- **Remoting / Fleet and services (session 0):** there is no signed-in user, so per-user items are skipped with a
+  clear reason (use `-User <name>` or `-AllUsers`) instead of being applied to the remoting account.
+- `-User <name>` also accepts the account name when it differs from the profile folder name.
 
 ### Files and permissions
-- **Data and `bin` folders get a complete new permission list** (Administrators and SYSTEM only). Permissions added
-  before by whoever created the folder, such as *Everyone: Modify*, used to stay. Junctions are never followed or
-  trusted.
-- **The shredder refuses files that have another hard link**: overwriting one used to wipe the linked file outside
-  the selected folder. The cleaner skips paths that go through a junction and linked browser profiles.
-- **Self-update** installs the exact bytes it verified, downloads into the protected data folder instead of `%TEMP%`,
-  and never installs an older version.
-- **Network repairs stop when the network backup fails**, and the backup folder is private also without admin rights.
-- **Registry.pol (Local Group Policy)**: a damaged file is never overwritten, only the touched values change, and the
-  new file is written next to the old one and then swapped in.
+- **Data and `bin` folders get a complete new permission list** (Administrators and SYSTEM only), checked after it
+  is set. Junctions are never followed or trusted.
+- **The shredder refuses files that have another hard link.** The cleaner skips paths that go through a junction and
+  linked browser profiles, and ignores shell folders of another user that point outside that user's profile.
+- **Self-update** installs the exact bytes it verified, downloads into the protected data folder, and never installs
+  an older version.
+- **Network repairs stop when the network backup fails**; the backup folder is private also without admin rights.
+- **A risky repair needs a restore point first**; if it cannot be created, the repair does not run (`-NoRestorePoint`
+  skips this on purpose).
+- **Lockdown** creates and checks every allow rule before blocking outbound traffic; if one fails, nothing is blocked.
+  It also allows Delivery Optimization (Windows Update downloads) and Defender by service.
+- **Registry.pol (Local Group Policy):** a damaged file is never overwritten, only the touched values change, the
+  file is replaced in one step, and with policy sync turned off an entry that no longer matches the registry is
+  still removed (otherwise the next Group Policy refresh would put an undone value back).
 
-### Accuracy
-- **Wi-Fi status works in every Windows language**, also on PowerShell 7 (localized `netsh` text used to make it
-  read the network name as the profile name).
-- **Security audit: SMB signing** reads the effective client and server settings (Windows 11 24H2 requires signing
-  without any registry value, which was reported as "Not required").
-- **Lockdown** allows Delivery Optimization (Windows Update downloads) and allows Defender by service.
-
-### Interface
+### Accuracy and interface
+- **Wi-Fi status works in every Windows language**, also on PowerShell 7.
+- **Security audit: SMB signing** reads the effective client and server settings (Windows 11 24H2).
 - *Open logs folder* opens the folder in use. In the text menu, `0`, text or a very large number no longer runs the
   last repair or leaves the menu.
+- The catalog loader rejects a registry value outside `\Policies\` without a `Default` (use `"Keep": true` when no
+  value is safe).
 
 ## 1.1.3 - verified in a Hyper-V virtual machine
 

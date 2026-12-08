@@ -92,13 +92,28 @@ function Update-WinWardenGptIni {
     Set-Content -LiteralPath $file -Value $lines.ToArray() -Encoding ASCII
 }
 
+function Test-WinWardenPolEntryEqual {
+    param($A, $B)
+    if ($A.Type -ne $B.Type) { return $false }
+    $x = [byte[]]@($A.Data); $y = [byte[]]@($B.Data)
+    if ($x.Length -ne $y.Length) { return $false }
+    for ($i = 0; $i -lt $x.Length; $i++) { if ($x[$i] -ne $y[$i]) { return $false } }
+    return $true
+}
+
 function Sync-WinWardenPolicyFiles {
     <#
         Entries: objects with .Action (catalog action) and .UserRoot (snapshot entries fit as-is).
         Writes the current registry state of every touched policy value into Registry.pol.
+
+        With policy sync turned off (setting, or not elevated), it still runs in removal-only mode when it can
+        write the file: an entry left from when sync was on, that no longer matches the registry, is removed.
+        Otherwise the next Group Policy refresh would put an undone value back.
+        Files and gpt.ini are written only when an entry really changed.
     #>
     param([object[]]$Entries)
-    if (-not (Test-WinWardenPolicySyncEnabled)) { return }
+    $enabled = Test-WinWardenPolicySyncEnabled
+    if (-not $enabled -and -not ((Test-WinWardenAdmin) -and (Test-Path -LiteralPath (Get-WinWardenPolicyPath 'Machine')))) { return }
     $touched = @($Entries | Where-Object { $_.Action.Type -eq 'Registry' -and -not $_.UserRoot -and $_.Action.Path -match '\\Policies\\' -and $_.Action.Path -match '^(HKLM|HKCU):' })
     if (-not $touched) { return }
     try {
@@ -111,6 +126,8 @@ function Sync-WinWardenPolicyFiles {
             try {
                 $upserts = New-Object 'System.Collections.Generic.List[WinWarden.PolEntry]'
                 $removals = New-Object 'System.Collections.Generic.List[WinWarden.PolEntry]'
+                # Removal-only mode (sync off) compares with what the file holds now.
+                $existing = if ($enabled) { @() } else { @([WinWarden.PolFile]::Read((Get-WinWardenPolicyPath $scope))) }
                 foreach ($t in $actions) {
                     $a = $t.Action
                     $pe = New-Object WinWarden.PolEntry
@@ -123,6 +140,13 @@ function Sync-WinWardenPolicyFiles {
                     if (!$script:WinWardenPolTypes.ContainsKey($state.Kind)) { throw "Unsupported policy kind: $($state.Kind)" }
                     $pe.Type = $script:WinWardenPolTypes[$state.Kind]
                     $pe.Data = ConvertTo-WinWardenPolData -Kind $state.Kind -Value $state.Value
+                    if (-not $enabled) {
+                        # Sync is off: add nothing; an entry that no longer matches the registry is removed, one that
+                        # still matches stays as it is.
+                        $old = @($existing | Where-Object { $_.Key -eq $pe.Key -and ($_.ValueName -eq $pe.ValueName -or $_.ValueName -eq "**del.$($pe.ValueName)") })
+                        if ($old.Count -and -not ($old.Count -eq 1 -and $old[0].ValueName -eq $pe.ValueName -and (Test-WinWardenPolEntryEqual -A $old[0] -B $pe))) { $removals.Add($pe) }
+                        continue
+                    }
                     $upserts.Add($pe)
                 }
                 $changed[$scope] = [WinWarden.PolFile]::Update((Get-WinWardenPolicyPath $scope), $upserts, $removals)
@@ -132,7 +156,8 @@ function Sync-WinWardenPolicyFiles {
         }
         if (!$changed.Machine -and !$changed.User) { return }
         Update-WinWardenGptIni -Machine $changed.Machine -User $changed.User
-        Write-WinWardenLog -Component 'Policy' -Message "Local Group Policy updated ($($touched.Count) value(s)); visible in gpedit.msc."
+        $what = if ($enabled) { "updated ($($touched.Count) value(s)); visible in gpedit.msc" } else { 'cleaned of entries that no longer match the registry (policy sync is off)' }
+        Write-WinWardenLog -Component 'Policy' -Message "Local Group Policy $what."
     } catch {
         Write-WinWardenLog -Component 'Policy' -Level WARN -Message "Could not update Registry.pol: $($_.Exception.Message)"
     }

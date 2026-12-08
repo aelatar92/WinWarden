@@ -7,6 +7,8 @@
 #>
 
 $script:WinWardenLogFile = $null
+$script:WinWardenLogDir = $null       # set by Initialize-WinWardenLog; the file name follows the date (rollover)
+$script:WinWardenLogDay = $null
 $script:WinWardenConsole = $true      # CLI shows records on screen; GUI/background runs set this to $false
 $script:WinWardenLogErrors = 0
 $script:WinWardenLogWarnings = 0
@@ -14,7 +16,9 @@ $script:WinWardenLogWarnings = 0
 function Initialize-WinWardenLog {
     param([string]$Directory)
     if (-not $Directory) { $Directory = Get-WinWardenDataPath -Child Logs }
-    $script:WinWardenLogFile = Join-Path $Directory ('WinWarden-{0}.jsonl' -f (Get-Date).ToString('yyyyMMdd'))
+    $script:WinWardenLogDir = $Directory
+    $script:WinWardenLogDay = (Get-Date).ToString('yyyyMMdd')
+    $script:WinWardenLogFile = Join-Path $Directory ('WinWarden-{0}.jsonl' -f $script:WinWardenLogDay)
     return $script:WinWardenLogFile
 }
 
@@ -45,6 +49,10 @@ function Write-WinWardenLog {
     if ($Data) { $record.Data = $Data }
 
     if (-not $script:WinWardenLogFile) { try { Initialize-WinWardenLog | Out-Null } catch { } }
+    # Long runs (GUI, scheduled automation) cross midnight: the record goes to that day's file.
+    elseif ($script:WinWardenLogDir -and $script:WinWardenLogDay -ne (Get-Date).ToString('yyyyMMdd')) {
+        try { Initialize-WinWardenLog -Directory $script:WinWardenLogDir | Out-Null } catch { }
+    }
     if ($script:WinWardenLogFile) {
         try {
             $line = ($record | ConvertTo-Json -Depth 6 -Compress)

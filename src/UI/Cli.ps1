@@ -347,6 +347,8 @@ function Invoke-WinWardenCli {
             foreach ($w in @($it.Warnings)) { Write-Host "  - $w" -ForegroundColor Yellow }
             $a = Read-Host 'Run now? (y/n)'; if ($a -notmatch '^[Yy]') { return 2 }
         } elseif ($it.Risk -ne 'Safe' -and -not $P.AcceptRisk) { Write-Host 'This repair needs -AcceptRisk in silent mode.' -ForegroundColor Red; return 2 }
+        # -NoRestorePoint: run a risky repair without its restore point (System Protection off by policy, for example).
+        if ($P.NoRestorePoint) { if (-not $opts) { $opts = @{} }; $opts.NoRestorePoint = $true }
         $r = Invoke-WinWardenRepair -Id $P.Repair -Options $opts
         if ($r.Output) { Write-Host $r.Output }
         if ($r.Status -ne 'Completed') { return 1 }

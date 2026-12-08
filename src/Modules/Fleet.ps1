@@ -10,14 +10,17 @@
 
 function Get-WinWardenFleetArguments {
     <# Command-line arguments for the remote run (testable without remoting). #>
-    param([Parameter(Mandatory)][ValidateSet('Audit', 'DryRun', 'Apply')][string]$Mode, [string]$ConfigName, [switch]$AcceptRisk)
-    $a = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', 'C:\ProgramData\WinWarden\bin\WinWarden.ps1')
+    # BinPath: the remote %ProgramData%\WinWarden\bin, read on the target (ProgramData is not always on C:). Paths are
+    # joined with [IO.Path]::Combine: Join-Path would fail here when that drive does not exist on this PC.
+    param([Parameter(Mandatory)][ValidateSet('Audit', 'DryRun', 'Apply')][string]$Mode, [string]$ConfigName, [switch]$AcceptRisk,
+        [string]$BinPath = 'C:\ProgramData\WinWarden\bin')
+    $a = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ([IO.Path]::Combine($BinPath, 'WinWarden.ps1')))
     switch ($Mode) {
         'Audit' { $a += @('-Audit', '-Json', '-Silent') }
-        'DryRun' { if (-not $ConfigName) { throw 'DryRun needs a config file.' }; $a += @('-Config', "C:\ProgramData\WinWarden\bin\$ConfigName", '-DryRun', '-Silent') }
+        'DryRun' { if (-not $ConfigName) { throw 'DryRun needs a config file.' }; $a += @('-Config', ([IO.Path]::Combine($BinPath, $ConfigName)), '-DryRun', '-Silent') }
         'Apply' {
             if (-not $ConfigName) { throw 'Apply needs a config file.' }
-            $a += @('-Config', "C:\ProgramData\WinWarden\bin\$ConfigName", '-Silent')
+            $a += @('-Config', ([IO.Path]::Combine($BinPath, $ConfigName)), '-Silent')
             if ($AcceptRisk) { $a += '-AcceptRisk' }
         }
     }
@@ -47,8 +50,8 @@ function Invoke-WinWardenFleet {
     }
     $script = Get-WinWardenFleetScript
     if ($Mode -ne 'Audit' -and -not ($ConfigPath -and (Test-Path $ConfigPath))) { throw "$Mode mode needs an existing config file (-Config)." }
-    $configName = if ($ConfigPath) { [IO.Path]::GetFileName($ConfigPath) } else { $null }
-    $argList = Get-WinWardenFleetArguments -Mode $Mode -ConfigName $configName -AcceptRisk:$AcceptRisk
+    # A fixed prefix keeps the config from ever replacing WinWarden.ps1 or a task script in the same folder.
+    $configName = if ($ConfigPath) { 'fleet-config-' + [IO.Path]::GetFileName($ConfigPath) } else { $null }
     $results = New-Object System.Collections.Generic.List[object]
     $n = 0
     $computers = @($ComputerName | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
@@ -66,15 +69,18 @@ function Invoke-WinWardenFleet {
             $s = New-PSSession @p
             # The remote folder is locked to Administrators/SYSTEM (owner included) and the files are replaced, so a
             # local user on that computer cannot pre-create or swap the files WinWarden runs elevated there.
-            Invoke-Command -Session $s -ArgumentList (, [string[]]@($hashes.Keys)) -ScriptBlock {
+            # If the folder cannot be locked, nothing is copied or run there (the files run elevated).
+            $bin = Invoke-Command -Session $s -ArgumentList (, [string[]]@($hashes.Keys)) -ScriptBlock {
                 param($names)
-                foreach ($d in 'C:\ProgramData\WinWarden', 'C:\ProgramData\WinWarden\bin') {
+                $root = Join-Path $env:ProgramData 'WinWarden'
+                foreach ($d in $root, (Join-Path $root 'bin')) {
                     # A link planted there is removed (never followed), then the folder gets a complete new DACL:
                     # icacls /grant:r kept entries such as 'Everyone: Modify' added by whoever created the folder.
                     $i = Get-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue
                     if ($i -and ($i.Attributes -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($d, $false); $i = $null }
-                    if (-not $i) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
-                    & takeown.exe /F $d /A 2>&1 | Out-Null
+                    if (-not $i) { New-Item -ItemType Directory -Path $d -Force -ErrorAction Stop | Out-Null }
+                    $o = & takeown.exe /F $d /A 2>&1
+                    if ($LASTEXITCODE -ne 0) { throw "takeown failed on ${d} (exit $LASTEXITCODE): $((@($o) | Select-Object -Last 1))" }
                     $sec = New-Object Security.AccessControl.DirectorySecurity
                     $sec.SetAccessRuleProtection($true, $false)
                     foreach ($s in 'S-1-5-32-544', 'S-1-5-18') {
@@ -83,14 +89,19 @@ function Invoke-WinWardenFleet {
                     Set-Acl -LiteralPath $d -AclObject $sec -ErrorAction Stop
                 }
                 # Delete before copying: an overwritten file keeps its old owner. Other files (task scripts) stay.
-                foreach ($n in $names) { Remove-Item -LiteralPath "C:\ProgramData\WinWarden\bin\$n" -Force -ErrorAction SilentlyContinue }
+                foreach ($n in $names) {
+                    $f = Join-Path $root "bin\$n"
+                    if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction Stop }
+                }
+                return (Join-Path $root 'bin')
             }
-            Copy-Item -LiteralPath $script -Destination 'C:\ProgramData\WinWarden\bin\WinWarden.ps1' -ToSession $s -Force
-            if ($ConfigPath) { Copy-Item -LiteralPath $ConfigPath -Destination "C:\ProgramData\WinWarden\bin\$configName" -ToSession $s -Force }
-            $r = Invoke-Command -Session $s -ArgumentList (, $argList), $hashes -ScriptBlock {
-                param($a, $h)
+            $argList = Get-WinWardenFleetArguments -Mode $Mode -ConfigName $configName -AcceptRisk:$AcceptRisk -BinPath $bin
+            Copy-Item -LiteralPath $script -Destination ([IO.Path]::Combine($bin, 'WinWarden.ps1')) -ToSession $s -Force -ErrorAction Stop
+            if ($ConfigPath) { Copy-Item -LiteralPath $ConfigPath -Destination ([IO.Path]::Combine($bin, $configName)) -ToSession $s -Force -ErrorAction Stop }
+            $r = Invoke-Command -Session $s -ArgumentList (, $argList), $hashes, $bin -ScriptBlock {
+                param($a, $h, $b)
                 foreach ($k in $h.Keys) {
-                    $got = (Get-FileHash -LiteralPath "C:\ProgramData\WinWarden\bin\$k" -Algorithm SHA256).Hash
+                    $got = (Get-FileHash -LiteralPath (Join-Path $b $k) -Algorithm SHA256).Hash
                     if ($got -ne $h[$k]) { return [pscustomobject]@{ Exit = 2; Output = "ERROR: $k changed after copying (SHA-256 $got). Not run." } }
                 }
                 $out = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" @a 2>&1 | ForEach-Object { [string]$_ }

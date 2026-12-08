@@ -256,7 +256,10 @@ function Get-WinWardenSystemInfo {
         $enc = Get-CimInstance Win32_SystemEnclosure -ErrorAction Stop
         # 8,9,10,11,14,30,31,32 = portable chassis types
         $isLaptop = @($enc.ChassisTypes | Where-Object { $_ -in 8, 9, 10, 11, 14, 30, 31, 32 }).Count -gt 0
-        if (-not $isLaptop) { $isLaptop = $null -ne (Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue) }
+        # A battery only says "laptop" when the chassis type is Other/Unknown (1, 2): desktops with a UPS
+        # attached by USB also report a Win32_Battery. Read-only probe: no answer = no battery.
+        $unknownChassis = @($enc.ChassisTypes | Where-Object { $_ -notin 1, 2 }).Count -eq 0
+        if (-not $isLaptop -and $unknownChassis) { $isLaptop = $null -ne (Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue) }
     } catch { }
     $hasNpu = $false
     try {
@@ -314,6 +317,28 @@ function ConvertTo-WinWardenRegistryPath {
         $p = $UserRoot.TrimEnd('\') + $p.Substring('HKEY_CURRENT_USER'.Length)
     }
     return 'Registry::' + $p.TrimEnd('\')
+}
+
+function Get-WinWardenAuditSetting {
+    <#
+        Audit policy of one subcategory, by GUID, as a number: 0 none, 1 success, 2 failure, 3 both.
+        Read from 'auditpol /backup' by column position, so it does not depend on the language of Windows
+        ('auditpol /get' prints localized text). A subcategory missing from the backup is not audited (0).
+    #>
+    param([Parameter(Mandatory)][string]$Guid)
+    $f = [IO.Path]::GetTempFileName()
+    try {
+        # Continue inside: under Stop, Windows PowerShell 5.1 turns auditpol's stderr into an error before the exit code is read.
+        $out = & { $ErrorActionPreference = 'Continue'; & auditpol.exe /backup /file:$f 2>&1 }
+        if ($LASTEXITCODE -ne 0) { throw "auditpol /backup exited with code $LASTEXITCODE : $((@($out) | Select-Object -Last 1))" }
+        $row = Get-Content -LiteralPath $f | ConvertFrom-Csv -Header c1, c2, c3, c4, c5, c6, c7 |
+            Where-Object { $_.c4 -eq $Guid } | Select-Object -First 1
+        if ($row -and $row.c7 -match '^\d+$') { return [int]$row.c7 }
+        return 0
+    } finally {
+        # Temporary file of our own: if it cannot be deleted now, Windows' temp cleanup removes it.
+        Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Test-WinWardenDefenderActive {
