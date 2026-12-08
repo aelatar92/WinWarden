@@ -63,8 +63,10 @@ function Invoke-WinWardenTuiRunner {
         Show-WinWardenTuiHeader
         for ($n = 0; $n -lt $items.Count; $n++) { Write-Host ("  {0,3}. {1,-6} {2,-9} {3}" -f ($n + 1), $items[$n].Kind, $items[$n].Risk, $items[$n].Title) }
         $c = Read-WinWardenChoice 'Number to run (B = back)'
-        if ($c -notmatch '^\d+$') { return }
-        $it = $items[[int]$c - 1]; if (-not $it) { continue }
+        if (-not $c -or $c -eq 'B') { return }
+        $index = 0
+        if ($c -notmatch '^\d+$' -or -not [int]::TryParse($c, [ref]$index) -or $index -lt 1 -or $index -gt $items.Count) { continue }
+        $it = $items[$index - 1]
         if ($it.Kind -eq 'Tool') { Invoke-WinWardenCli -P @{ Tool = $it.Id } | Out-Null }
         else { Invoke-WinWardenCli -P @{ Repair = $it.Id } | Out-Null }
         Read-Host '  Enter to continue' | Out-Null

@@ -9,6 +9,7 @@
       "Id": "Privacy.DiagnosticDataMinimum", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Telemetry",
       "Title": "Diagnostic data: minimum",
       "Description": "Sets diagnostic data to the lowest level the edition allows (Security on Enterprise/Education, Required on Home/Pro) and hides feedback notifications.",
+      "Warnings": ["Home and Pro editions treat value 0 (Security) as Required, the lowest level they allow; only Enterprise, Education and Server send no diagnostic data at all.", "The Windows Insider Program needs optional diagnostic data and stops offering preview builds."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", "Name": "AllowTelemetry", "Value": 0 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\DataCollection", "Name": "AllowTelemetry", "Value": 0 },
@@ -38,6 +39,7 @@
       "Id": "Privacy.TelemetryTasks", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Telemetry",
       "Title": "Disable telemetry scheduled tasks",
       "Description": "Disables compatibility appraiser, customer experience program and feedback tasks that collect and upload usage data. Tasks missing on this build are skipped.",
+      "Warnings": ["The Compatibility Appraiser no longer pre-checks this PC for the next Windows version; compatibility is then checked only when an upgrade starts.", "A Windows feature update may enable some of these tasks again (Drift guard reports it)."],
       "Actions": [
         { "Type": "Task", "TaskPath": "\\Microsoft\\Windows\\Application Experience\\", "TaskName": "Microsoft Compatibility Appraiser", "State": "Disabled" },
         { "Type": "Task", "TaskPath": "\\Microsoft\\Windows\\Application Experience\\", "TaskName": "Microsoft Compatibility Appraiser Exp", "State": "Disabled" },
@@ -54,6 +56,7 @@
       "Id": "Privacy.ErrorReporting", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Telemetry",
       "Title": "Disable Windows Error Reporting",
       "Description": "Crash and hang reports are no longer sent to Microsoft. Local Reliability Monitor history keeps working.",
+      "Warnings": ["App and Windows crashes are no longer reported, so solutions Microsoft or app makers publish through Windows Error Reporting are not offered.", "The Windows Error Reporting service is disabled; problem reports in Reliability Monitor stay empty."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting", "Name": "Disabled", "Value": 1 },
         { "Type": "Service", "Name": "WerSvc", "StartupType": "Disabled", "Stop": true, "Default": "Manual" }
@@ -63,15 +66,17 @@
       "Id": "Privacy.FeedbackNever", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Telemetry",
       "Title": "Feedback frequency: never",
       "Description": "Windows stops asking for feedback.",
+      "Warnings": ["Windows stops asking for feedback; Feedback Hub can still be opened by hand."],
       "Actions": [
         { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Siuf\\Rules", "Name": "NumberOfSIUFInPeriod", "Value": 0, "Default": { "Delete": true } },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Siuf\\Rules", "Name": "PeriodInNanoSeconds", "Delete": true }
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Siuf\\Rules", "Name": "PeriodInNanoSeconds", "Delete": true, "Default": { "Delete": true } }
       ]
     },
     {
       "Id": "Privacy.AdvertisingId", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Personalization",
       "Title": "Disable advertising ID",
       "Description": "Apps can no longer use your advertising ID to show personalized ads.",
+      "Warnings": ["Apps that use the advertising ID show ads that are not personalised; the policy locks the switch in Settings."],
       "Actions": [
         { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo", "Name": "Enabled", "Value": 0, "Default": { "Value": 1 } },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\AdvertisingInfo", "Name": "DisabledByGroupPolicy", "Value": 1 }
@@ -81,6 +86,7 @@
       "Id": "Privacy.TailoredExperiences", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Personalization",
       "Title": "Disable tailored experiences",
       "Description": "Microsoft stops using your diagnostic data for personalized tips, ads and recommendations.",
+      "Warnings": ["Tips and offers are no longer based on your diagnostic data; the policy locks the switch in Settings."],
       "Actions": [
         { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Privacy", "Name": "TailoredExperiencesWithDiagnosticDataEnabled", "Value": 0, "Default": { "Value": 1 } },
         { "Type": "Registry", "Path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\CloudContent", "Name": "DisableTailoredExperiencesWithDiagnosticData", "Value": 1 }
@@ -90,36 +96,41 @@
       "Id": "Privacy.InkingTyping", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Personalization",
       "Title": "Disable inking & typing personalization",
       "Description": "Stops collecting what you type and write to build a personal dictionary, and stops sending typing data to Microsoft.",
+      "Warnings": ["Handwriting recognition and typing suggestions no longer learn your words, names or contacts, so they can be less accurate."],
       "Actions": [
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\InputPersonalization", "Name": "RestrictImplicitInkCollection", "Value": 1 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\InputPersonalization", "Name": "RestrictImplicitTextCollection", "Value": 1 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\InputPersonalization\\TrainedDataStore", "Name": "HarvestContacts", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Personalization\\Settings", "Name": "AcceptedPrivacyPolicy", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Input\\TIPC", "Name": "Enabled", "Value": 0 }
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\InputPersonalization", "Name": "RestrictImplicitInkCollection", "Value": 1, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\InputPersonalization", "Name": "RestrictImplicitTextCollection", "Value": 1, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\InputPersonalization\\TrainedDataStore", "Name": "HarvestContacts", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Personalization\\Settings", "Name": "AcceptedPrivacyPolicy", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Input\\TIPC", "Name": "Enabled", "Value": 0, "Default": { "Delete": true } }
       ]
     },
     {
       "Id": "Privacy.OnlineSpeech", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Personalization",
       "Title": "Disable online speech recognition",
       "Description": "Voice input is no longer sent to Microsoft's cloud speech service. Voice access and offline dictation still work.",
-      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy", "Name": "HasAccepted", "Value": 0 } ]
+      "Warnings": ["Cloud speech services (online dictation, voice features of some apps) stop working; only on-device speech recognition remains."],
+      "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy", "Name": "HasAccepted", "Value": 0, "Default": { "Delete": true } } ]
     },
     {
       "Id": "Privacy.LanguageListAccess", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Personalization",
       "Title": "Hide language list from websites",
       "Description": "Websites can no longer read your installed language list to tailor content (a fingerprinting vector).",
+      "Warnings": ["Websites can no longer read your language list, so some show content in a language you did not choose."],
       "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Control Panel\\International\\User Profile", "Name": "HttpAcceptLanguageOptOut", "Value": 1, "Default": { "Delete": true } } ]
     },
     {
       "Id": "Privacy.SignInInfo", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Personalization",
       "Title": "Don't use sign-in info after updates",
       "Description": "Windows no longer uses your sign-in info to automatically finish setting up and reopen apps after an update or restart.",
+      "Warnings": ["After an update restart you sign in yourself before your apps reopen, so updates that need several restarts take longer to finish."],
       "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "Name": "DisableAutomaticRestartSignOn", "Value": 1, "Default": { "Delete": true } } ]
     },
     {
       "Id": "Privacy.ActivityHistory", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Activity",
       "Title": "Disable activity history",
       "Description": "Windows stops recording and uploading the apps, files and sites you use.",
+      "Warnings": ["Activity history is not saved or shared, so 'continue where you left off' between devices and the history list in Settings stop working."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System", "Name": "EnableActivityFeed", "Value": 0 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System", "Name": "PublishUserActivities", "Value": 0 },
@@ -130,12 +141,14 @@
       "Id": "Privacy.AppLaunchTracking", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Activity",
       "Title": "Disable app launch tracking",
       "Description": "Windows stops tracking which apps you start to rank Start and search results.",
+      "Warnings": ["Start no longer lists your most used apps, and search no longer ranks apps by how often you open them."],
       "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "Start_TrackProgs", "Value": 0, "Default": { "Value": 1 } } ]
     },
     {
       "Id": "Privacy.RecentFiles", "Kind": "Tweak", "Risk": "Safe", "Recommended": false, "Group": "Activity",
       "Title": "Hide recent files and frequent folders",
       "Description": "File Explorer Home / Quick access and Start no longer show recently opened files and frequently used folders.",
+      "Warnings": ["Home/Quick access no longer lists recent files or frequent folders, and jump lists in Start and the taskbar stay empty."],
       "RestartExplorer": true,
       "Actions": [
         { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer", "Name": "ShowRecent", "Value": 0, "Default": { "Value": 1 } },
@@ -147,6 +160,7 @@
       "Id": "Privacy.CloudClipboard", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Activity",
       "Title": "Disable cloud clipboard sync",
       "Description": "Clipboard content is no longer synced to other devices through your Microsoft account. Local clipboard history (Win+V) still works.",
+      "Warnings": ["Clipboard history no longer syncs between your devices; local clipboard history (Win+V) still works."],
       "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System", "Name": "AllowCrossDeviceClipboard", "Value": 0 } ]
     },
     {
@@ -157,7 +171,7 @@
       "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\LocationAndSensors", "Name": "DisableLocation", "Value": 1 } ]
     },
     {
-      "Id": "Privacy.FindMyDevice", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Location & Devices",
+      "Id": "Privacy.FindMyDevice", "Kind": "Tweak", "Risk": "Safe", "Recommended": false, "Group": "Location & Devices",
       "Title": "Disable Find My Device",
       "Description": "The device location is no longer reported to your Microsoft account.",
       "Warnings": ["You will not be able to locate this device online if it is lost or stolen."],
@@ -167,6 +181,7 @@
       "Id": "Privacy.EdgeTelemetry", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Microsoft apps",
       "Title": "Edge: disable telemetry & personalization",
       "Description": "Microsoft Edge stops sending diagnostic data and browsing activity used to personalize ads, news and other Microsoft services.",
+      "Warnings": ["Edge shows 'Your browser is managed by your organization'; the switches set by these policies are locked in Edge settings."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "Name": "DiagnosticData", "Value": 0 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "Name": "PersonalizationReportingEnabled", "Value": 0 },
@@ -177,6 +192,7 @@
       "Id": "Privacy.OfficeTelemetry", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Microsoft apps",
       "Title": "Office: disable telemetry",
       "Description": "Microsoft 365 / Office 2016+ apps stop sending optional diagnostic data and telemetry logs. Has no effect when Office is not installed.",
+      "Warnings": ["Applies to Office 2016 and later (version 16.0) for this user; Office diagnostics that Microsoft support uses for troubleshooting are no longer sent."],
       "Actions": [
         { "Type": "Registry", "Path": "HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Common\\ClientTelemetry", "Name": "DisableTelemetry", "Value": 1 },
         { "Type": "Registry", "Path": "HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Common\\ClientTelemetry", "Name": "SendTelemetry", "Value": 3 },

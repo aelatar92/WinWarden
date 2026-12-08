@@ -9,6 +9,7 @@
       "Id": "Security.DefenderNetworkProtection", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Microsoft Defender", "Requires": ["Defender"],
       "Title": "Enable Defender network protection",
       "Description": "Blocks connections from any app to known phishing, scam and malware hosts (not only in Edge). Requires Microsoft Defender to be the active antivirus.",
+      "Warnings": ["Connections to sites Microsoft rates as dangerous are blocked for every app, not only browsers; rarely a legitimate site is blocked.", "Works only while Microsoft Defender is the active antivirus."],
       "Actions": [ { "Type": "Exec", "Label": "Set-MpPreference EnableNetworkProtection",
         "Apply": "Set-MpPreference -EnableNetworkProtection Enabled -ErrorAction Stop",
         "Capture": "[int](Get-MpPreference -ErrorAction Stop).EnableNetworkProtection",
@@ -19,6 +20,7 @@
       "Id": "Security.DefenderPUA", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Microsoft Defender", "Requires": ["Defender"],
       "Title": "Block potentially unwanted apps (PUA)",
       "Description": "Defender blocks adware, bundleware and crypto-miners that are not strictly malware.",
+      "Warnings": ["Software bundled with adware or miners, and some download managers and license tools, are blocked or quarantined; a tool you trust may be flagged."],
       "Actions": [ { "Type": "Exec", "Label": "Set-MpPreference PUAProtection",
         "Apply": "Set-MpPreference -PUAProtection Enabled -ErrorAction Stop",
         "Capture": "[int](Get-MpPreference -ErrorAction Stop).PUAProtection",
@@ -40,15 +42,16 @@
       "Id": "Security.LsaProtection", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "System",
       "Title": "Enable LSA protection",
       "Description": "Runs the Local Security Authority as a protected process, blocking credential-dumping tools (Mimikatz style). Uses the mode without a UEFI lock, so it stays reversible.",
-      "Warnings": ["Some old drivers, smart-card readers or third-party security plug-ins may stop loading."],
+      "Warnings": ["Some old drivers, smart-card readers or third-party security plug-ins may stop loading.", "Value 2 (protection without a UEFI lock) exists from Windows 11 22H2; older builds are not offered this item."],
+      "MinBuild": 22621,
       "RequiresReboot": true,
-      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa", "Name": "RunAsPPL", "Value": 2, "Default": { "Delete": true } } ]
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa", "Name": "RunAsPPL", "Value": 2, "Default": { "Keep": true } } ]
     },
     {
-      "Id": "Security.WPBT", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "System",
+      "Id": "Security.WPBT", "Kind": "Tweak", "Risk": "Advanced", "Recommended": false, "Group": "System",
       "Title": "Disable WPBT (firmware-injected programs)",
       "Description": "Stops the firmware from silently injecting and running vendor programs at every boot.",
-      "Warnings": ["Vendor anti-theft software (e.g. Absolute/Computrace) delivered through firmware stops working."],
+      "Warnings": ["Vendor anti-theft software (e.g. Absolute/Computrace) delivered through firmware stops working.", "No primary Microsoft source documents DisableWpbtExecution; it is a widely used community setting, so this item is Advanced."],
       "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager", "Name": "DisableWpbtExecution", "Value": 1, "Default": { "Delete": true } } ]
     },
     {
@@ -62,6 +65,7 @@
       "Id": "Security.AutoPlay", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "System",
       "Title": "Disable AutoPlay / AutoRun",
       "Description": "Inserting USB drives or discs no longer triggers automatic actions (a classic malware infection path).",
+      "Warnings": ["Inserting a USB drive, a disc or a phone no longer opens a prompt; open it from File Explorer."],
       "Actions": [
         { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\AutoplayHandlers", "Name": "DisableAutoplay", "Value": 1, "Default": { "Value": 0 } },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer", "Name": "NoDriveTypeAutoRun", "Value": 255, "Default": { "Delete": true } }
@@ -71,12 +75,14 @@
       "Id": "Security.ProcessAuditing", "Kind": "Tweak", "Risk": "Safe", "Recommended": false, "Group": "System",
       "Title": "Audit process creation (with command line)",
       "Description": "Logs every started process and its command line to the Security event log (event 4688). Useful for investigating suspicious activity.",
+      "Warnings": ["Every started program and its full command line is written to the Security event log (event 4688): command lines can contain passwords typed as arguments, and the log fills faster."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Audit", "Name": "ProcessCreationIncludeCmdLine_Enabled", "Value": 1, "Default": { "Delete": true } },
         { "Type": "Exec", "Label": "auditpol Process Creation",
-          "Apply": "auditpol.exe /set /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}' /success:enable /failure:enable | Out-Null",
-          "Revert": "auditpol.exe /set /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}' /success:disable /failure:disable | Out-Null",
-          "Test": "(auditpol.exe /get /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}' /r | ConvertFrom-Csv | Select-Object -First 1).'Inclusion Setting' -match 'Success'" }
+          "Apply": "auditpol.exe /set '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' /success:enable /failure:enable | Out-Null; if ($LASTEXITCODE) { throw 'auditpol could not enable process auditing' }",
+          "Capture": "Get-WinWardenAuditSetting -Guid '{0CCE922B-69AE-11D9-BED3-505054503030}'",
+          "Revert": "if ($null -eq $Captured) { Write-WinWardenLog -Component 'Undo' -Level WARN -Message 'Snapshot from WinWarden 1.1.3 or older (no captured audit setting): process creation auditing is turned off, the Windows default, as that version did.'; $m = 0 } elseif ([string]$Captured -notmatch '^[0-3]$') { throw 'Invalid captured audit setting; nothing was restored' } else { $m = [int]$Captured }; $s = if ($m -band 1) { 'enable' } else { 'disable' }; $f = if ($m -band 2) { 'enable' } else { 'disable' }; auditpol.exe /set '/subcategory:{0CCE922B-69AE-11D9-BED3-505054503030}' \"/success:$s\" \"/failure:$f\" | Out-Null; if ($LASTEXITCODE) { throw 'auditpol could not restore process auditing' }",
+          "Test": "(Get-WinWardenAuditSetting -Guid '{0CCE922B-69AE-11D9-BED3-505054503030}') -eq 3" }
       ]
     },
     {
@@ -90,15 +96,17 @@
       "Id": "Security.FirewallOn", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "System",
       "Title": "Turn the firewall on for every network",
       "Description": "Enables Windows Firewall for the Domain, Private and Public profiles. Undo deliberately leaves the firewall on.",
+      "Warnings": ["WinWarden does not turn the firewall off again on Undo: switch it off yourself in Windows Security if you really need to.", "Programs that relied on the firewall being off may need allow rules."],
       "Actions": [ { "Type": "Exec", "Label": "Set-NetFirewallProfile -Enabled True", "NoRevert": true,
         "Apply": "Set-NetFirewallProfile -All -Enabled True -ErrorAction Stop",
         "Revert": "Write-WinWardenLog -Component 'Firewall' -Level WARN -Message 'Undo keeps the firewall on for safety.'",
         "Test": "@(Get-NetFirewallProfile -ErrorAction Stop | Where-Object { -not $_.Enabled }).Count -eq 0" } ]
     },
     {
-      "Id": "Security.UacDefault", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "System",
+      "Id": "Security.UacDefault", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "System", "RequiresReboot": true,
       "Title": "User Account Control at the recommended level",
       "Description": "Turns UAC on, asks administrators for consent for non-Windows programs and shows prompts on the secure desktop (the Windows default). If UAC was completely off, restart once afterwards.",
+      "Warnings": ["Programs that need administrator rights ask for consent on the secure desktop again.", "If UAC was completely off (EnableLUA = 0), the change and its Undo take effect only after a restart."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "Name": "EnableLUA", "Value": 1, "Default": { "Value": 1 } },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "Name": "ConsentPromptBehaviorAdmin", "Value": 5, "Default": { "Value": 5 } },
@@ -109,6 +117,7 @@
       "Id": "Security.GuestDisabled", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "System",
       "Title": "Disable the Guest account",
       "Description": "Makes sure the built-in Guest account cannot be used to sign in.",
+      "Warnings": ["The built-in Guest account cannot sign in (it is already disabled on a default Windows installation)."],
       "Actions": [ { "Type": "Exec", "Label": "Disable-LocalUser (SID *-501)",
         "Apply": "Get-LocalUser | Where-Object { $_.SID -like '*-501' } | Disable-LocalUser -ErrorAction Stop",
         "Revert": "Get-LocalUser | Where-Object { $_.SID -like '*-501' } | Enable-LocalUser -ErrorAction Stop",
@@ -119,7 +128,7 @@
       "Title": "Enable memory integrity (HVCI)",
       "Description": "Core isolation memory integrity uses virtualization to stop malicious code from being injected into the Windows kernel.",
       "Warnings": ["Old or unsigned drivers (some anti-cheat, VPN, hardware utilities) may refuse to load; Windows lists them in Core isolation settings.", "Restart required."],
-      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity", "Name": "Enabled", "Value": 1, "Default": { "Value": 0 } } ]
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity", "Name": "Enabled", "Value": 1, "Default": { "Keep": true } } ]
     },
     {
       "Id": "Security.RdpDisable", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "System",
@@ -132,6 +141,7 @@
       "Id": "Security.RdpNla", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "System",
       "Title": "Require Network Level Authentication for Remote Desktop",
       "Description": "Remote Desktop users must authenticate before a session is created, which blocks a whole class of pre-login attacks.",
+      "Warnings": ["Remote Desktop clients that do not support Network Level Authentication (very old or some third-party clients) can no longer connect."],
       "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp", "Name": "UserAuthentication", "Value": 1, "Default": { "Value": 1 } } ]
     },
     {
@@ -146,6 +156,7 @@
       "Id": "Security.PowerShell2", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Legacy components",
       "Title": "Remove PowerShell 2.0",
       "Description": "Removes the legacy PowerShell 2.0 engine, which attackers use to bypass modern logging and AMSI. Already gone on recent Windows 11 builds.",
+      "Warnings": ["Scripts and programs that start PowerShell 2.0 explicitly (powershell -Version 2) stop working; Windows PowerShell 5.1 and PowerShell 7 are not affected.", "Restart may be required."],
       "Actions": [ { "Type": "Feature", "FeatureName": "MicrosoftWindowsPowerShellV2Root", "State": "Disabled" } ]
     }
   ]

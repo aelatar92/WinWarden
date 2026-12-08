@@ -1,5 +1,92 @@
 # Changelog
 
+## 1.1.4 - undo integrity, the signed-in user and a second full code review
+
+Two independent reviews of 1.1.3 (the 2026-12-04 audit and a second full code review), merged into one release. Every
+fix has a regression test (Windows PowerShell 5.1 and PowerShell 7). Risk impact: nothing here changes what a tweak
+sets; it changes how exactly WinWarden undoes it, reports it, where per-user settings go and how it protects its files.
+
+### Undo and rollback
+- **Undo only reports an item as restored when every step worked.** An item with a failed step stays in effect in
+  History, drift checks and *Undo all*, is listed in the result (`StillApplied`) and in the log, and a second undo
+  retries only the steps that failed (steps already restored are remembered, so an Exec `Revert` never runs twice).
+  A rollback that cannot restore everything ends as *RollbackIncomplete* (not *RolledBack*) and stays undoable.
+  *Undo all* continues with independent sessions and stops on a session it cannot read.
+- **Restores are verified.** Registry restores read the value back and fail when it differs from the snapshot.
+  Service, firewall rule, firewall group, firewall rule state and DNS restores no longer hide errors; a rule or
+  network adapter that no longer exists is reported as "not reverted". DNS finds the adapter by its GUID.
+- **An item whose steps all ran but whose change is not in effect** (blocked by a policy or another program) is
+  reported as an error, never as applied.
+- **A *Revert* that falls back to catalog defaults** reports `CompletedWithErrors` and a failure count when a step
+  fails, so the CLI exits with 1. **New exit code `4`**: undo finished, but some changes stay on purpose (removed apps,
+  or no safe default).
+- **Undo without a snapshot never weakens security:** LSA protection, Memory integrity and SMB signing are left as
+  they are (their Windows default depends on the build).
+- **Snapshots and sessions are written atomically.** A truncated journal line is skipped; a damaged snapshot is
+  reported instead of being treated as empty. Registry text that looks like a date is kept exactly (PowerShell 7),
+  and sessions are ordered in UTC.
+- **Random MAC address:** state read from the WLAN service's registry value instead of localized `netsh` text; Undo
+  restores each Wi-Fi adapter to its own previous state and reports an adapter that is gone.
+  **Process creation auditing:** read with `auditpol /backup` (same in every Windows language); Undo restores the
+  previous success and failure flags. **Hibernation:** Undo puts `HibernateEnabled` back exactly and is verified.
+  **Metered Wi-Fi:** Undo restores the network that was changed, even when another one is connected now, and nothing
+  is changed when the current cost cannot be read.
+
+### Per-user settings: always the signed-in user
+- **Elevating with another administrator account** (a standard user approves UAC with an admin password): per-user
+  tweaks now go to the hive of the user who owns Explorer in the session, not to the administrator. The same rule is
+  shared by the Privacy Cleaner and the startup manager (`Get-WinWardenSignedInUser`), and Explorer is not restarted
+  from the elevated process in that case.
+- **Remoting / Fleet and services (session 0):** there is no signed-in user, so per-user items are skipped with a
+  clear reason (use `-User <name>` or `-AllUsers`) instead of being applied to the remoting account.
+- `-User <name>` also accepts the account name when it differs from the profile folder name.
+
+### Files and permissions
+- **Data and `bin` folders get a complete new permission list** (Administrators and SYSTEM only), checked after it
+  is set. Junctions are never followed or trusted.
+- **The shredder refuses files that have another hard link.** The cleaner skips paths that go through a junction and
+  linked browser profiles, and ignores shell folders of another user that point outside that user's profile.
+- **Self-update** installs the exact bytes it verified, downloads into the protected data folder, and never installs
+  an older version.
+- **Network repairs stop when the network backup fails**; the backup folder is private also without admin rights.
+- **A risky repair needs a restore point first**; if it cannot be created, the repair does not run (`-NoRestorePoint`
+  skips this on purpose).
+- **Lockdown** creates and checks every allow rule before blocking outbound traffic; if one fails, nothing is blocked.
+  It also allows Delivery Optimization (Windows Update downloads) and Defender by service.
+- **Registry.pol (Local Group Policy):** a damaged file is never overwritten, only the touched values change, the
+  file is replaced in one step, and with policy sync turned off an entry that no longer matches the registry is
+  still removed (otherwise the next Group Policy refresh would put an undone value back).
+
+### Verified on a real PC
+`tests\Host\Invoke-HostCycle.ps1` (restore point first, isolated WinWarden data folder) ran detect, apply, detect,
+undo and detect for every tweak on a Windows 11 26H2 (26300) Wi-Fi laptop: 114 of 114 run passed and the before/after
+export of registry, services, tasks, firewall, DNS and the local Group Policy file was identical (the 11 items that
+need a restart or are Advanced were run in a separate approved pass, applied and undone without the restart). Not run
+on purpose: 9 (7 optional features, Copilot app removal, firewall on, which has no undo). Not applicable there: 8. *Disable Widgets*
+was refused by that Windows build (as its warning says) and changed nothing. The first run found two problems, fixed
+here: Metered Wi-Fi undo stored an explicit "Unrestricted" where Windows had no choice stored (the data usage value is
+now captured and put back exactly); Network adapter power saving was offered on PCs where no adapter has the option
+(now hidden there). Also fixed after review: undo of 1.1.3 sessions for MAC randomization and process auditing would
+have failed forever (it now does what 1.1.3 did, and logs it).
+
+### Per-user policies written by 1.0.0 are no longer lost (found with the restart test)
+WinWarden 1.0.0 also wrote per-user policy values (`HKCU\Software\Policies`) into the local *User* Group Policy
+file. 1.1.1 to 1.1.3 removed those entries whenever a tweak was applied again, and Group Policy deletes a value
+whose entry disappears at its next refresh: the tweak was reported as applied but was silently undone (seen on a
+real PC: Tailored experiences, Office telemetry, Bing search suggestions, Copilot and Click to Do, applied with 1.0.0,
+lost after a 1.1.3 apply). Such a legacy entry now follows the registry and is removed only when the value is gone
+(Undo/Revert); nothing new is ever added to the User file. Verified against real Group Policy with a probe value
+(the entry, the value after `gpupdate /target:user /force`, and both after Undo). Tweaks already lost this way show
+up in *Drift check*; apply them again once.
+
+### Accuracy and interface
+- **Wi-Fi status works in every Windows language**, also on PowerShell 7.
+- **Security audit: SMB signing** reads the effective client and server settings (Windows 11 24H2).
+- *Open logs folder* opens the folder in use. In the text menu, `0`, text or a very large number no longer runs the
+  last repair or leaves the menu.
+- The catalog loader rejects a registry value outside `\Policies\` without a `Default` (use `"Keep": true` when no
+  value is safe).
+
 ## 1.1.3 - verified in a Hyper-V virtual machine
 
 Everything the Sandbox cannot cover was run in a Hyper-V VM (Windows 11 Pro 26300, Secure Boot, vTPM), each phase

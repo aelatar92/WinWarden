@@ -3,7 +3,9 @@
     visible in gpedit.msc and are not left as "tattooed" values gpedit knows nothing about.
 
     Only machine-wide registry actions under HKLM\...\Policies\... are mirrored. Per-user (HKCU) policies are
-    not: the local User policy file would apply them to every account on the PC.
+    not: the local User policy file would apply them to every account on the PC. Entries WinWarden 1.0.0 wrote
+    there are kept in step with the registry and removed only with the value (removing one makes Group Policy
+    delete the value at its next refresh).
     A value that exists in the registry is written to Registry.pol; a value that no longer exists
     (after Undo/Revert) is removed from it ("Not configured").
 #>
@@ -92,49 +94,79 @@ function Update-WinWardenGptIni {
     Set-Content -LiteralPath $file -Value $lines.ToArray() -Encoding ASCII
 }
 
+function Test-WinWardenPolEntryEqual {
+    param($A, $B)
+    if ($A.Type -ne $B.Type) { return $false }
+    $x = [byte[]]@($A.Data); $y = [byte[]]@($B.Data)
+    if ($x.Length -ne $y.Length) { return $false }
+    for ($i = 0; $i -lt $x.Length; $i++) { if ($x[$i] -ne $y[$i]) { return $false } }
+    return $true
+}
+
 function Sync-WinWardenPolicyFiles {
     <#
         Entries: objects with .Action (catalog action) and .UserRoot (snapshot entries fit as-is).
         Writes the current registry state of every touched policy value into Registry.pol.
+
+        With policy sync turned off (setting, or not elevated), it still runs in removal-only mode when it can
+        write the file: an entry left from when sync was on, that no longer matches the registry, is removed.
+        Otherwise the next Group Policy refresh would put an undone value back.
+        Files and gpt.ini are written only when an entry really changed.
     #>
     param([object[]]$Entries)
-    if (-not (Test-WinWardenPolicySyncEnabled)) { return }
+    $enabled = Test-WinWardenPolicySyncEnabled
+    if (-not $enabled -and -not ((Test-WinWardenAdmin) -and (Test-Path -LiteralPath (Get-WinWardenPolicyPath 'Machine')))) { return }
     $touched = @($Entries | Where-Object { $_.Action.Type -eq 'Registry' -and -not $_.UserRoot -and $_.Action.Path -match '\\Policies\\' -and $_.Action.Path -match '^(HKLM|HKCU):' })
     if (-not $touched) { return }
     try {
         Initialize-WinWardenPolicyType
-        $files = @{}
+        $changed = @{ Machine = $false; User = $false }
         foreach ($scope in 'Machine', 'User') {
-            $list = New-Object 'System.Collections.Generic.List[WinWarden.PolEntry]'
-            foreach ($e in [WinWarden.PolFile]::Read((Get-WinWardenPolicyPath $scope))) { $list.Add($e) }
-            $files[$scope] = @{ List = $list; Changed = $false }
-        }
-        foreach ($t in $touched) {
-            $a = $t.Action
-            $scope = if ($a.Path -like 'HKLM:*') { 'Machine' } else { 'User' }
-            $key = ($a.Path -replace '^(HKLM|HKCU):\\', '').TrimEnd('\')
-            $list = $files[$scope].List
-            $before = $list.Count
-            for ($i = $list.Count - 1; $i -ge 0; $i--) {
-                if ($list[$i].Key -eq $key -and ($list[$i].ValueName -eq $a.Name -or $list[$i].ValueName -eq "**del.$($a.Name)")) { $list.RemoveAt($i) }
+            $prefix = if ($scope -eq 'Machine') { 'HKLM:\*' } else { 'HKCU:\*' }
+            $actions = @($touched | Where-Object { $_.Action.Path -like $prefix })
+            if (!$actions.Count) { continue }
+            try {
+                $upserts = New-Object 'System.Collections.Generic.List[WinWarden.PolEntry]'
+                $removals = New-Object 'System.Collections.Generic.List[WinWarden.PolEntry]'
+                # Removal-only mode (sync off) and the User file (legacy entries only) compare with what the file holds now.
+                $existing = if ($enabled -and $scope -eq 'Machine') { @() } else { @([WinWarden.PolFile]::Read((Get-WinWardenPolicyPath $scope))) }
+                foreach ($t in $actions) {
+                    $a = $t.Action
+                    $pe = New-Object WinWarden.PolEntry
+                    $pe.Key = $a.Path.Substring(6).TrimEnd('\'); $pe.ValueName = $a.Name
+                    $old = @($existing | Where-Object { $_.Key -eq $pe.Key -and ($_.ValueName -eq $pe.ValueName -or $_.ValueName -eq "**del.$($pe.ValueName)") })
+                    # The User file applies to every account, so nothing is ever added to it. Entries written there by
+                    # WinWarden 1.0.0 are not simply removed either: Group Policy deletes a value whose entry disappears
+                    # at its next refresh, which would silently undo the tweak just applied. A legacy entry follows the
+                    # registry instead, and is removed only when the value is gone (Undo/Revert).
+                    if ($scope -eq 'User' -and -not $old.Count) { continue }
+                    $state = Get-WinWardenRegistryState -Action $a
+                    if ($null -eq $state -or $null -eq $state.ValueExists) { throw 'Missing registry state' }
+                    if (!$state.ValueExists) { $removals.Add($pe); continue }
+                    if (!$script:WinWardenPolTypes.ContainsKey($state.Kind)) { throw "Unsupported policy kind: $($state.Kind)" }
+                    $pe.Type = $script:WinWardenPolTypes[$state.Kind]
+                    $pe.Data = ConvertTo-WinWardenPolData -Kind $state.Kind -Value $state.Value
+                    if ($scope -eq 'User') {
+                        if (-not ($old.Count -eq 1 -and $old[0].ValueName -eq $pe.ValueName -and (Test-WinWardenPolEntryEqual -A $old[0] -B $pe))) { $upserts.Add($pe) }
+                        continue
+                    }
+                    if (-not $enabled) {
+                        # Sync is off: add nothing; an entry that no longer matches the registry is removed, one that
+                        # still matches stays as it is.
+                        if ($old.Count -and -not ($old.Count -eq 1 -and $old[0].ValueName -eq $pe.ValueName -and (Test-WinWardenPolEntryEqual -A $old[0] -B $pe))) { $removals.Add($pe) }
+                        continue
+                    }
+                    $upserts.Add($pe)
+                }
+                $changed[$scope] = [WinWarden.PolFile]::Update((Get-WinWardenPolicyPath $scope), $upserts, $removals)
+            } catch {
+                Write-WinWardenLog -Component 'Policy' -Level WARN -Message "Could not update $scope Registry.pol: $($_.Exception.Message)"
             }
-            # The local User policy file applies to EVERY account on the PC, so per-user values are never
-            # added to it (they stay in this user's registry only). Entries older versions put there are removed.
-            if ($scope -eq 'User') { if ($list.Count -ne $before) { $files[$scope].Changed = $true }; continue }
-            $state = Get-WinWardenRegistryState -Action $a
-            if ($state.ValueExists -and $script:WinWardenPolTypes.ContainsKey($state.Kind)) {
-                $pe = New-Object WinWarden.PolEntry
-                $pe.Key = $key; $pe.ValueName = $a.Name; $pe.Type = $script:WinWardenPolTypes[$state.Kind]
-                $pe.Data = ConvertTo-WinWardenPolData -Kind $state.Kind -Value $state.Value
-                $list.Add($pe)
-            }
-            $files[$scope].Changed = $true
         }
-        foreach ($scope in 'Machine', 'User') {
-            if ($files[$scope].Changed) { [WinWarden.PolFile]::Write((Get-WinWardenPolicyPath $scope), $files[$scope].List) }
-        }
-        Update-WinWardenGptIni -Machine $files.Machine.Changed -User $files.User.Changed
-        Write-WinWardenLog -Component 'Policy' -Message "Local Group Policy updated ($($touched.Count) value(s)); visible in gpedit.msc."
+        if (!$changed.Machine -and !$changed.User) { return }
+        Update-WinWardenGptIni -Machine $changed.Machine -User $changed.User
+        $what = if ($enabled) { "updated ($($touched.Count) value(s)); visible in gpedit.msc" } else { 'cleaned of entries that no longer match the registry (policy sync is off)' }
+        Write-WinWardenLog -Component 'Policy' -Message "Local Group Policy $what."
     } catch {
         Write-WinWardenLog -Component 'Policy' -Level WARN -Message "Could not update Registry.pol: $($_.Exception.Message)"
     }

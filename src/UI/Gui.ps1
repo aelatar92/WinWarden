@@ -105,6 +105,9 @@ function Get-WinWardenJobRunspace {
     $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry('WinWardenSync', $global:WinWardenSync, '')))
     $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry('WinWardenConsole', $false, '')))
     $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry('ProgressPreference', 'SilentlyContinue', '')))
+    # Same as the CLI (WinWarden.ps1): a new runspace starts at 'Continue', where a failed cmdlet in an apply or
+    # undo step is only written to the error stream and the step is recorded as done.
+    $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry('ErrorActionPreference', 'Stop', '')))
     $rs = [Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($iss)
     $rs.ApartmentState = 'STA'; $rs.ThreadOptions = 'ReuseThread'
     $rs.Open()
@@ -1216,12 +1219,22 @@ function Register-WinWardenEvents {
             Start-WinWardenJob -Title 'Restoring original state' -Work { Undo-WinWardenAll } -OnDone {
                 param($r, $err)
                 $res = @($r)
-                $failed = @($res | Where-Object { $_.Failed }).Count
-                Show-WinWardenMessage -Text "Undid $($res.Count) session(s)$(if ($failed) { "; $failed had failures - see Logs" } else { '' })." -Icon $(if ($failed) { 'Warning' } else { 'Information' }) | Out-Null
+                $failed = @($res | Where-Object { $_.Failed -or $_.Status -eq 'Failed' }).Count
+                $skipped = @($res | Where-Object { $_.Status -eq 'Skipped' }).Count
+                $kept = @($res | Where-Object { $_.NotReverted }).Count
+                $txt = "Undid $(@($res | Where-Object { $_.Status -like 'Completed*' }).Count) of $($res.Count) session(s)." +
+                    $(if ($failed) { "`n$failed had failures: their changes are still in effect (see Logs), undo them again once the cause is fixed." } else { '' }) +
+                    $(if ($skipped) { "`n$skipped older session(s) were skipped because they changed the same settings." } else { '' }) +
+                    $(if ($kept) { "`n$kept session(s) left changes in place that cannot be reverted (e.g. removed apps)." } else { '' })
+                if ($err) { $txt += "`n$err" }
+                Show-WinWardenMessage -Text $txt -Icon $(if ($failed -or $skipped) { 'Warning' } else { 'Information' }) | Out-Null
                 Update-WinWardenHistory; Start-WinWardenAuditJob
             }
         })
-    $c.LogsFolder.Add_Click({ Start-Process explorer.exe (Get-WinWardenDataPath -Child Logs) })
+    $c.LogsFolder.Add_Click({
+        $directory = if ($script:WinWardenLogFile) { Split-Path -Parent $script:WinWardenLogFile } else { Get-WinWardenDataPath -Child Logs }
+        Invoke-Item -LiteralPath $directory
+    })
     $c.LogsClear.Add_Click({ $script:G.C.LogBox.Clear() })
     $c.OpenData.Add_Click({ Start-Process explorer.exe (Get-WinWardenDataPath) })
     $c.AccentBox.Add_SelectionChanged({

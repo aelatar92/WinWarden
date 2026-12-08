@@ -18,9 +18,10 @@
       "Warnings": ["Windows features that open Edge directly (widgets, help links) may stop working.", "Edge can come back with Windows feature updates.", "Install another browser BEFORE removing Edge."]
     },
     {
-      "Id": "Apps.WingetUpgradeAll", "Kind": "Repair", "Risk": "Safe", "Group": "Software", "Handler": "WingetUpgradeAll",
+      "Id": "Apps.WingetUpgradeAll", "Kind": "Repair", "Risk": "Moderate", "Group": "Software", "Handler": "WingetUpgradeAll",
       "Title": "Upgrade all installed programs (winget)",
-      "Description": "Updates every program winget can manage to its latest version, silently."
+      "Description": "Updates every program winget can manage to its latest version, silently. A restore point is created first.",
+      "Warnings": ["Cannot be undone by WinWarden: older versions are not kept. Use the restore point or reinstall a version by hand.", "A new version can change features, settings or licensing of a program; programs that are open may be closed during their upgrade."]
     }
   ]
 }

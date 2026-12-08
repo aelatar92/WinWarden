@@ -10,6 +10,8 @@
 
 $script:WinWardenKinds = @('Tweak', 'Repair', 'Tool')
 $script:WinWardenRisks = @('Safe', 'Moderate', 'Advanced')
+# Values Get-WinWardenUnsupportedReason (Common.ps1) understands; anything else would be silently ignored.
+$script:WinWardenRequirements = @('Laptop', 'Desktop', 'NPU', 'Win11', 'Win10', 'Enterprise', 'NotHome', 'Firefox', 'Chrome', 'Brave', 'WiFi', 'Defender', 'Unmanaged', 'AdapterPowerOption')
 $script:WinWardenActionTypes = @('Registry', 'Service', 'Task', 'Feature', 'FirewallRule', 'FirewallGroup', 'Dns', 'Exec', 'AppxRemove', 'File', 'FirewallRuleState')
 $script:WinWardenCatalog = $null
 
@@ -39,6 +41,11 @@ function Test-WinWardenCatalogItem {
     }
     if ($Item.Kind -and $Item.Kind -notin $script:WinWardenKinds) { $errs.Add("$Source/${id}: invalid Kind '$($Item.Kind)'") }
     if ($Item.Risk -and $Item.Risk -notin $script:WinWardenRisks) { $errs.Add("$Source/${id}: invalid Risk '$($Item.Risk)'") }
+    foreach ($r in @($Item.Requires)) { if ($r -and $r -notin $script:WinWardenRequirements) { $errs.Add("$Source/${id}: unknown Requires '$r'") } }
+    foreach ($b in 'MinBuild', 'MaxBuild') { if ($null -ne $Item.$b -and -not ([string]$Item.$b -match '^\d{5}$')) { $errs.Add("$Source/${id}: $b must be a Windows build number") } }
+    # Every change the user can make must say what it costs (CLAUDE.md 7.5): Tweaks always, Repairs above Safe.
+    $warn = @(@($Item.Warnings) | Where-Object { $_ -is [string] -and $_.Trim() })
+    if (($Item.Kind -eq 'Tweak' -or ($Item.Kind -eq 'Repair' -and $Item.Risk -ne 'Safe')) -and $warn.Count -eq 0) { $errs.Add("$Source/${id}: needs at least one entry in Warnings") }
     if ($Item.Kind -eq 'Tweak') {
         if (-not $Item.Actions -or @($Item.Actions).Count -eq 0) { $errs.Add("$Source/${id}: a Tweak needs Actions") }
         foreach ($a in @($Item.Actions)) {
@@ -47,6 +54,13 @@ function Test-WinWardenCatalogItem {
                 'Registry' {
                     if (-not $a.Path -or -not $a.Name) { $errs.Add("$Source/${id}: Registry action needs Path and Name") }
                     if (-not $a.Delete -and $null -eq $a.Value) { $errs.Add("$Source/${id}: Registry action needs Value or Delete") }
+                    # Revert without a snapshot needs a fallback: policy values default to "not set"; every other
+                    # value states its Windows default, or Keep when no default is safe (CLAUDE.md 7.2).
+                    if ($a.Default) {
+                        # Value may be 0, so it counts when present; Delete and Keep count only when true.
+                        $k = @(@('Value', 'Delete', 'Keep') | Where-Object { if ($_ -eq 'Value') { $null -ne $a.Default.PSObject.Properties['Value'] } else { $a.Default.$_ -eq $true } })
+                        if ($k.Count -ne 1) { $errs.Add("$Source/${id}: Registry Default of $($a.Name) needs exactly one of Value, Delete or Keep") }
+                    } elseif ($a.Path -notmatch '\\Policies\\') { $errs.Add("$Source/${id}: Registry value $($a.Name) outside \Policies\ needs a Default") }
                 }
                 'Service' { if (-not $a.Name -or -not $a.StartupType) { $errs.Add("$Source/${id}: Service action needs Name and StartupType") } }
                 'Task' { if (-not $a.TaskName -or -not $a.State) { $errs.Add("$Source/${id}: Task action needs TaskName and State") } }

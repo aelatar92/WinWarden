@@ -7,3 +7,19 @@ dist/
 .vscode/
 Thumbs.db
 desktop.ini
+# Never commit reports, logs, sessions, backups or VM files: they hold personal paths, account names
+# and (Wi-Fi backups) network keys. See CLAUDE.md 7.8.
+AUDIT_REPORT*.md
+*.jsonl
+Sessions/
+Backups/
+Network-*/
+*.wfw
+*.dpapi
+*.vhd
+*.vhdx
+*.avhdx
+*.pfx
+*.pem
+*.key
+.env

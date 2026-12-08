@@ -25,7 +25,7 @@ with a modern GUI, a full command line, and **real, snapshot-based undo for ever
 ## Contents
 - [Why WinWarden](#why-winwarden)
 - [Features](#features)
-- [New in 1.1](#new-in-11) (up to 1.1.3)
+- [New in 1.1](#new-in-11) (up to 1.1.4)
 - [Quick start](#quick-start)
 - [Command line](#command-line)
 - [Safety model](#safety-model)
@@ -115,6 +115,10 @@ hard-coded default values that may not match what *your* PC had. WinWarden takes
 - **1.1.3:** verified in a Hyper-V virtual machine: Fleet with Drift guard no longer fails on the remote PC, Disk
   Cleanup no longer hangs, invalid input exits with code `2` and one clear line, *Remove PowerShell 2.0* is detected
   correctly on 24H2 and later.
+- **1.1.4:** two code reviews merged: undo and rollback report exactly what was restored (and verify it), per-user
+  changes go to the signed-in user even when another administrator approved UAC, safer data-folder permissions, the
+  shredder refuses hard-linked files, the updater never downgrades, Wi-Fi status works in every Windows language, and
+  damaged Group Policy files are never overwritten. Every testable tweak was verified on a real Windows 11 PC.
 
 ## Quick start
 
@@ -171,7 +175,9 @@ Options:
 - `-Silent`: no prompts. Moderate and Advanced items additionally need `-AcceptRisk`.
 
 **Exit codes:** `0` success · `1` completed with errors · `2` blocked (preflight, risk not accepted, or invalid usage
-such as an unknown profile or item id or a missing or damaged config file) · `3` success, restart required.
+such as an unknown profile, item or session id or a missing or damaged config file) · `3` success, restart required ·
+`4` undo/revert finished but left some changes in place on purpose (not reversible, such as removed apps, or no safe
+default to return to).
 
 ## Safety model
 
@@ -275,7 +281,7 @@ Accent colour can be switched in Settings (cyan / green / magenta):
 
 **1. Automated tests**
 
-84 tests. They are safe on a real PC: they write only under `HKCU:\Software\WinWarden-Test` and a temporary folder, and need no Pester.
+146 tests. They are safe on a real PC: they write only under `HKCU:\Software\WinWarden-Test` and a temporary folder, and need no Pester.
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-WinWarden.ps1
 ```
@@ -342,7 +348,8 @@ errors and warnings) and `gui-*.png`.
 | Restart in the middle | Hyper-V VM | Every tweak kept, no drift, `-UndoAll` back to the exact starting state |
 | GUI with UI Automation | Windows Sandbox and Hyper-V VM | All 34 pages with no error, Balanced through Preview and Apply, History > *Restore original state* matched the audit taken before |
 | Every repair, the 21 tools, Fleet over WinRM | Hyper-V VM | All passed after the 1.1.3 fixes (`winget upgrade --all` failed inside the fresh VM itself, and WinWarden reported it) |
-| Automated suite | Hyper-V VM as administrator / GitHub Actions on PowerShell 5.1 and 7 | 84 of 84 |
+| Every tweak: apply, detect, undo, state compared (1.1.4, `tests\Host\Invoke-HostCycle.ps1`) | Real PC: Windows 11 26H2 (26300), Wi-Fi laptop, restore point first | 114 of 114 run passed, no setting left changed (11 of them, restart-needing and Advanced, run with the owner's approval without the restart); 1 refused by this build as documented (Widgets policy); 9 not run on purpose (7 optional features, Copilot app removal, firewall on with no undo); 8 not applicable here |
+| Automated suite (1.1.4) | Real PC as administrator / Windows PowerShell 5.1 and PowerShell 7 | 146 of 146 |
 
 
 ## Building from source

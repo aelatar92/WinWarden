@@ -115,7 +115,8 @@ function Invoke-WinWardenTool_ActiveConnections {
 
 function Invoke-WinWardenTool_ProxyInspector {
     param($Item)
-    $is = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+    # The signed-in user's settings, not those of an administrator account the process was elevated with.
+    $is = Get-ItemProperty -LiteralPath (Get-WinWardenUserRegistryPath -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings') -ErrorAction SilentlyContinue
     $rows = @(
         [pscustomobject]@{ Setting = 'User proxy enabled'; Value = [bool]$is.ProxyEnable; Note = $(if ($is.ProxyEnable) { 'Traffic goes through a proxy' } else { '' }) },
         [pscustomobject]@{ Setting = 'User proxy server'; Value = $is.ProxyServer; Note = '' },
@@ -244,10 +245,11 @@ function ConvertFrom-WinWardenFileTime { param($Value) if ($Value -and [int64]$V
 
 function Get-WinWardenAppPermissions {
     <# Reads the capability consent store for camera, microphone and location. #>
-    $base = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore'
+    # The signed-in user's consent store (not an elevating administrator's).
+    $base = Get-WinWardenUserRegistryPath -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore'
     foreach ($cap in 'webcam', 'microphone', 'location') {
-        $root = Join-Path $base $cap
-        if (-not (Test-Path $root)) { continue }
+        $root = "$base\$cap"
+        if (-not (Test-Path -LiteralPath $root)) { continue }
         $keys = @(Get-ChildItem $root -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -ne 'NonPackaged' })
         $keys += @(Get-ChildItem (Join-Path $root 'NonPackaged') -ErrorAction SilentlyContinue)
         foreach ($k in $keys) {
@@ -280,38 +282,29 @@ $script:WinWardenStartupLocations = @(
     @{ Name = 'HKLM Run (32-bit)'; Key = 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'; Approved = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32' }
 )
 function Get-WinWardenStartupItems {
+    # Per-user entries are read from the signed-in user's hive and Startup folder: that is where the startup
+    # manager writes (through the engine), also when an administrator elevated with another account.
+    $user = Get-WinWardenSignedInUser
     foreach ($loc in $script:WinWardenStartupLocations) {
-        $p = Get-ItemProperty $loc.Key -ErrorAction SilentlyContinue
+        $p = Get-ItemProperty -LiteralPath (Get-WinWardenUserRegistryPath -Path $loc.Key) -ErrorAction SilentlyContinue
         if (-not $p) { continue }
+        $approvedKey = Get-WinWardenUserRegistryPath -Path $loc.Approved
         foreach ($prop in $p.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' }) {
-            $ap = (Get-ItemProperty $loc.Approved -ErrorAction SilentlyContinue).($prop.Name)
+            $ap = (Get-ItemProperty -LiteralPath $approvedKey -ErrorAction SilentlyContinue).($prop.Name)
             [pscustomobject]@{ Name = $prop.Name; Command = [string]$prop.Value; Location = $loc.Name; Enabled = -not ($ap -and ($ap[0] -band 1)) }
         }
     }
-    foreach ($f in @([Environment]::GetFolderPath('Startup'), [Environment]::GetFolderPath('CommonStartup'))) {
-        $approved = if ($f -like "$env:APPDATA*") { 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder' } else { 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder' }
-        foreach ($i in Get-ChildItem $f -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' }) {
-            $ap = (Get-ItemProperty $approved -ErrorAction SilentlyContinue).($i.Name)
-            [pscustomobject]@{ Name = $i.Name; Command = $i.FullName; Location = $(if ($f -like "$env:APPDATA*") { 'Startup folder (user)' } else { 'Startup folder (all users)' }); Enabled = -not ($ap -and ($ap[0] -band 1)) }
+    $userStartup = if ($user.Other) { Join-Path $user.Roaming 'Microsoft\Windows\Start Menu\Programs\Startup' } else { [Environment]::GetFolderPath('Startup') }
+    $folders = @(
+        @{ Path = $userStartup; Location = 'Startup folder (user)'; Approved = (Get-WinWardenUserRegistryPath -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder') },
+        @{ Path = [Environment]::GetFolderPath('CommonStartup'); Location = 'Startup folder (all users)'; Approved = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder' }
+    )
+    foreach ($f in $folders) {
+        foreach ($i in Get-ChildItem -LiteralPath $f.Path -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' }) {
+            $ap = (Get-ItemProperty -LiteralPath $f.Approved -ErrorAction SilentlyContinue).($i.Name)
+            [pscustomobject]@{ Name = $i.Name; Command = $i.FullName; Location = $f.Location; Enabled = -not ($ap -and ($ap[0] -band 1)) }
         }
     }
-}
-function Set-WinWardenStartupItem {
-    <# Enables/disables a startup entry the same way Task Manager does (StartupApproved), fully reversible. #>
-    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Location, [Parameter(Mandatory)][bool]$Enabled)
-    $approved = switch -Wildcard ($Location) {
-        'HKCU Run' { 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run' }
-        'HKLM Run' { 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run' }
-        'HKLM Run (32-bit)' { 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32' }
-        'Startup folder (user)' { 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder' }
-        default { 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder' }
-    }
-    if (-not (Test-Path $approved)) { New-Item -Path $approved -Force | Out-Null }
-    $bytes = New-Object byte[] 12
-    $bytes[0] = if ($Enabled) { 2 } else { 3 }
-    if (-not $Enabled) { [BitConverter]::GetBytes((Get-Date).ToFileTime()).CopyTo($bytes, 4) }
-    New-ItemProperty -Path $approved -Name $Name -PropertyType Binary -Value $bytes -Force | Out-Null
-    Write-WinWardenLog -Component 'Startup' -Level OK -Message "$(if ($Enabled) { 'Enabled' } else { 'Disabled' }) startup item '$Name' ($Location)."
 }
 function Invoke-WinWardenTool_StartupItems {
     param($Item)

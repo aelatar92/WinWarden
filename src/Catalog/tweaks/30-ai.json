@@ -9,9 +9,10 @@
       "Id": "AI.Copilot", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Windows",
       "Title": "Disable Windows Copilot",
       "Description": "Turns off Copilot in Windows by policy and hides the Copilot taskbar button.",
+      "Warnings": ["The Copilot button and the policy-based Copilot sidebar are turned off. On newer builds Copilot is a Store app, which this policy does not uninstall."],
       "RestartExplorer": true,
       "Actions": [
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "ShowCopilotButton", "Value": 0 },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "ShowCopilotButton", "Value": 0, "Default": { "Delete": true } },
         { "Type": "Registry", "Path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsCopilot", "Name": "TurnOffWindowsCopilot", "Value": 1 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot", "Name": "TurnOffWindowsCopilot", "Value": 1 }
       ]
@@ -24,9 +25,10 @@
       "Actions": [ { "Type": "AppxRemove", "Packages": ["Microsoft.Copilot", "Microsoft.Windows.Ai.Copilot.Provider"], "Provisioned": true } ]
     },
     {
-      "Id": "AI.RecallPolicy", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Windows",
+      "Id": "AI.RecallPolicy", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Windows", "RequiresReboot": true,
       "Title": "Disable Recall snapshots (policy)",
-      "Description": "Blocks Recall from being enabled and from saving screen snapshots. Harmless on PCs without Recall.",
+      "Description": "Blocks Recall from being enabled and from saving screen snapshots; Windows removes the Recall component and its saved snapshots. Harmless on PCs without Recall.",
+      "Warnings": ["With AllowRecallEnablement = 0, Windows removes the Recall component and deletes snapshots already saved; a restart completes the removal (Microsoft Learn, WindowsAI Policy CSP).", "Undo allows Recall again, but deleted snapshots do not come back and Recall has to be turned on again in Settings."],
       "MinBuild": 22621,
       "Actions": [
         { "Type": "Registry", "Path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsAI", "Name": "DisableAIDataAnalysis", "Value": 1 },
@@ -47,6 +49,7 @@
       "Id": "AI.ClickToDo", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Windows",
       "Title": "Disable Click to Do",
       "Description": "Turns off Click to Do, which analyses what is on screen to suggest AI actions.",
+      "Warnings": ["Click to Do (Win + click actions on what is on screen) is unavailable on Copilot+ PCs."],
       "MinBuild": 26100,
       "Actions": [
         { "Type": "Registry", "Path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\WindowsAI", "Name": "DisableClickToDo", "Value": 1 },
@@ -57,6 +60,7 @@
       "Id": "AI.ServiceAutoStart", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Windows",
       "Title": "Stop the AI fabric service from auto-starting",
       "Description": "Sets the Windows AI Fabric service (WSAIFabricSvc) to Manual so it only starts when an AI feature needs it.",
+      "Warnings": ["AI features that use this service start it on demand, so their first use after sign-in can be slower."],
       "MinBuild": 26100,
       "Actions": [ { "Type": "Service", "Name": "WSAIFabricSvc", "StartupType": "Manual", "Default": "Automatic" } ]
     },
@@ -64,6 +68,7 @@
       "Id": "AI.Edge", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Apps",
       "Title": "Edge: disable Copilot and AI features",
       "Description": "Hides the Copilot sidebar and blocks page-context sharing, AI history search, inline compose and the Bing chat button on new tabs.",
+      "Warnings": ["Edge shows 'Your browser is managed by your organization'; the Copilot sidebar, writing assistance and AI history search are unavailable."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "Name": "HubsSidebarEnabled", "Value": 0 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "Name": "CopilotPageContext", "Value": 0 },
@@ -78,6 +83,7 @@
       "Id": "AI.Notepad", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Apps",
       "Title": "Notepad: disable AI features",
       "Description": "Removes Rewrite / Summarize and other Copilot features from Notepad.",
+      "Warnings": ["Notepad's AI features (Rewrite, Summarize) are hidden."],
       "MinBuild": 22621,
       "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\WindowsNotepad", "Name": "DisableAIFeatures", "Value": 1 } ]
     },
@@ -85,6 +91,7 @@
       "Id": "AI.Paint", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Apps",
       "Title": "Paint: disable AI features",
       "Description": "Disables Cocreator, Image Creator, generative fill/erase and background removal in Paint.",
+      "Warnings": ["Paint's Cocreator, Image Creator, generative fill and erase and background removal are unavailable."],
       "MinBuild": 22621,
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint", "Name": "DisableCocreator", "Value": 1 },

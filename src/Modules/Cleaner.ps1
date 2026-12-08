@@ -10,31 +10,52 @@ function Get-WinWardenChromiumProfiles {
     <# Profile folders (Default, Profile 1, ...) of a Chromium browser's User Data folder. #>
     param([string]$UserData)
     if (-not (Test-Path -LiteralPath $UserData)) { return @() }
-    return @(Get-ChildItem -LiteralPath $UserData -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' } | ForEach-Object { $_.FullName })
+    # A profile folder that is a junction could lead anywhere (another user's data): it is never cleaned.
+    return @(Get-ChildItem -LiteralPath $UserData -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object { ($_.Name -eq 'Default' -or $_.Name -like 'Profile *') -and -not (Test-WinWardenLinkItem $_) } | ForEach-Object { $_.FullName })
+}
+
+function Test-WinWardenPathThroughLink {
+    <# True when the path itself or any existing folder above it is a junction or symbolic link. #>
+    param([Parameter(Mandatory)][string]$Path)
+    try { $cur = [IO.Path]::GetFullPath($Path).TrimEnd('\') } catch { return $true }
+    while ($cur -and $cur -notmatch '^[A-Za-z]:$') {
+        $i = Get-Item -LiteralPath $cur -Force -ErrorAction SilentlyContinue
+        if ($i -and (Test-WinWardenLinkItem $i)) { return $true }
+        $cur = Split-Path -Parent $cur
+    }
+    return $false
+}
+
+function Initialize-WinWardenFileNative {
+    if ('WinWarden.FileNative' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace WinWarden {
+    public static class FileNative {
+        [StructLayout(LayoutKind.Sequential)]
+        struct Info {
+            public uint Attributes; public uint C1, C2, A1, A2, W1, W2;
+            public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(SafeFileHandle handle, out Info info);
+        // Number of names (hard links) of the open file, or -1 when it cannot be read.
+        public static int LinkCount(SafeFileHandle handle) {
+            Info i;
+            if (!GetFileInformationByHandle(handle, out i)) return -1;
+            return (int)i.Links;
+        }
+    }
+}
+'@
 }
 
 function Get-WinWardenCleanUser {
-    <#
-        The person at the keyboard. WinWarden runs elevated, and when an administrator approves the UAC
-        prompt with another account, this process's %LOCALAPPDATA% and HKCU belong to that account, not
-        to the user whose traces should be cleaned. The owner of Explorer in this session is that user.
-    #>
-    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $self = [pscustomobject]@{ Sid = $me; Profile = $env:USERPROFILE; Local = $env:LOCALAPPDATA; Roaming = $env:APPDATA; Hkcu = 'HKCU:'; Other = $false }
-    try {
-        $sess = (Get-Process -Id $PID).SessionId
-        $ex = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" -ErrorAction Stop | Where-Object { $_.SessionId -eq $sess } | Select-Object -First 1
-        if (-not $ex) { return $self }
-        $sid = (Invoke-CimMethod -InputObject $ex -MethodName GetOwnerSid -ErrorAction Stop).Sid
-        if (-not $sid -or $sid -eq $me) { return $self }
-        $prof = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction Stop).ProfileImagePath
-        if (-not $prof -or -not (Test-Path -LiteralPath "Registry::HKEY_USERS\$sid")) { return $self }
-        # Shell folders of that user (they can be redirected), with the default layout as fallback.
-        $sf = Get-ItemProperty "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders" -ErrorAction SilentlyContinue
-        $local = if ($sf -and $sf.'Local AppData') { $sf.'Local AppData' } else { Join-Path $prof 'AppData\Local' }
-        $roam = if ($sf -and $sf.AppData) { $sf.AppData } else { Join-Path $prof 'AppData\Roaming' }
-        return [pscustomobject]@{ Sid = $sid; Profile = $prof; Local = $local; Roaming = $roam; Hkcu = "Registry::HKEY_USERS\$sid"; Other = $true }
-    } catch { return $self }
+    <# The person at the keyboard, whose traces are cleaned. One shared rule for every module: see Get-WinWardenSignedInUser. #>
+    return (Get-WinWardenSignedInUser)
 }
 
 function Get-WinWardenCleanTargets {
@@ -51,7 +72,7 @@ function Get-WinWardenCleanTargets {
         @{ Key = 'Brave'; Name = 'Brave'; Process = 'brave'; Data = Join-Path $la 'BraveSoftware\Brave-Browser\User Data' }
     )
     $sub = { param($a) foreach ($p in Get-WinWardenChromiumProfiles $a.Root) { foreach ($n in $a.Names) { Join-Path $p $n } } }
-    $children = { param($a) Get-ChildItem -LiteralPath $a.Root -Directory -ErrorAction SilentlyContinue | ForEach-Object { foreach ($n in $a.Names) { Join-Path $_.FullName $n } } }
+    $children = { param($a) Get-ChildItem -LiteralPath $a.Root -Directory -Force -ErrorAction SilentlyContinue | Where-Object { -not (Test-WinWardenLinkItem $_) } | ForEach-Object { foreach ($n in $a.Names) { Join-Path $_.FullName $n } } }
     $files = { param($a) Get-ChildItem -LiteralPath $a.Root -File -Filter $a.Filter -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } }
     $list = { param($a) $a }
     $t = New-Object System.Collections.Generic.List[object]
@@ -122,6 +143,11 @@ function Get-WinWardenPathFiles {
     param([string[]]$Paths)
     foreach ($p in $Paths) {
         if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }
+        # A junction anywhere on the way (not only the last part) would lead the deletion somewhere else.
+        if (Test-WinWardenPathThroughLink -Path $p) {
+            Write-WinWardenLog -Component 'Cleaner' -Level WARN -Message "Skipped $p : it goes through a junction or symbolic link."
+            continue
+        }
         $i = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
         if (-not $i -or (Test-WinWardenLinkItem $i)) { continue }
         if ($i.PSIsContainer) { Get-WinWardenTreeFiles -Dir $i.FullName }
@@ -146,13 +172,17 @@ function Measure-WinWardenCleanTarget {
 function Clear-WinWardenPaths {
     <# Deletes files under the given paths (folders are emptied but kept). Returns @{ Removed; Bytes; Skipped }. #>
     param([string[]]$Paths)
-    $removed = 0; $bytes = 0L; $skipped = 0
+    $removed = 0; $bytes = 0L; $skipped = 0; $safeDir = @{}
     foreach ($f in @(Get-WinWardenPathFiles -Paths $Paths)) {
         $len = $f.Length
+        # Checked again right before deleting (once per folder): a folder swapped for a junction after the listing is skipped.
+        $dir = $f.DirectoryName
+        if (-not $safeDir.ContainsKey($dir)) { $safeDir[$dir] = -not (Test-WinWardenPathThroughLink -Path $dir) }
+        if (-not $safeDir[$dir]) { $skipped++; continue }
         try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $removed++; $bytes += $len } catch { $skipped++ }
     }
     foreach ($p in $Paths) {
-        if ($p -and (Test-Path -LiteralPath $p -PathType Container)) {
+        if ($p -and (Test-Path -LiteralPath $p -PathType Container) -and -not (Test-WinWardenPathThroughLink -Path $p)) {
             Get-WinWardenTreeDirs -Dir $p | Sort-Object { $_.FullName.Length } -Descending |
                 Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue) } | ForEach-Object { try { [IO.Directory]::Delete($_.FullName, $false) } catch { } }
         }
@@ -278,6 +308,7 @@ function Remove-WinWardenSecureFile {
         if (-not (Test-WinWardenShredAllowed -Path $full)) { throw "Refusing to shred a protected location: $full" }
         $full
     }
+    Initialize-WinWardenFileNative
     $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
     $buf = New-Object byte[] 1048576
     $done = 0; $failed = @()
@@ -286,19 +317,28 @@ function Remove-WinWardenSecureFile {
         $files = @(Get-WinWardenPathFiles -Paths @($p))
         foreach ($f in $files) {
             try {
+                if (Test-WinWardenPathThroughLink -Path $f.DirectoryName) { $failed += "$($f.FullName) (a folder on the way is now a link; not touched)"; continue }
+                # A file with another hard link shares its content with a name elsewhere (possibly outside this folder):
+                # overwriting would destroy that file too. Checked on an open handle, before attributes or data change.
+                $rh = [IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite')
+                try { $links = [WinWarden.FileNative]::LinkCount($rh.SafeFileHandle) } finally { $rh.Dispose() }
+                if ($links -ne 1) { $failed += "$($f.FullName) ($(if ($links -gt 1) { "has $($links - 1) other hard link(s)" } else { 'link count unknown' }); not overwritten)"; continue }
                 $f.Attributes = 'Normal'
                 $len = $f.Length
                 for ($i = 0; $i -lt $Passes; $i++) {
                     $fs = [IO.File]::Open($f.FullName, 'Open', 'Write', 'None')
                     try {
+                        # Again on the handle that writes: a hard link created after the first check stops the overwrite.
+                        if ([WinWarden.FileNative]::LinkCount($fs.SafeFileHandle) -ne 1) { throw 'a hard link was added during shredding; not overwritten' }
                         $left = $len
                         while ($left -gt 0) { $n = [int][math]::Min($buf.Length, $left); $rng.GetBytes($buf); $fs.Write($buf, 0, $n); $left -= $n }
                         $fs.Flush($true)
+                        # Emptied through the same checked handle on the last pass, never through the path afterwards.
+                        if ($i -eq $Passes - 1) { $fs.SetLength(0); $fs.Flush($true) }
                     } finally { $fs.Dispose() }
                 }
                 $tmp = Join-Path $f.DirectoryName ([guid]::NewGuid().ToString('N').Substring(0, 12) + '.tmp')
                 [IO.File]::Move($f.FullName, $tmp)
-                [IO.File]::WriteAllBytes($tmp, [byte[]]@())
                 Remove-Item -LiteralPath $tmp -Force -ErrorAction Stop
                 $done++
             } catch { $failed += "$($f.FullName) ($($_.Exception.Message))" }
