@@ -59,9 +59,10 @@ sets; it changes how exactly WinWarden undoes it, reports it, where per-user set
 
 ### Verified on a real PC
 `tests\Host\Invoke-HostCycle.ps1` (restore point first, isolated WinWarden data folder) ran detect, apply, detect,
-undo and detect for every tweak on a Windows 11 26H2 (26300) Wi-Fi laptop: 103 of 103 run passed and the before/after
-export of registry, services, tasks, firewall and DNS was identical. Not run on purpose: 20 items that need a restart,
-change optional features, remove apps, cannot be undone or are Advanced. Not applicable there: 8. *Disable Widgets*
+undo and detect for every tweak on a Windows 11 26H2 (26300) Wi-Fi laptop: 114 of 114 run passed and the before/after
+export of registry, services, tasks, firewall, DNS and the local Group Policy file was identical (the 11 items that
+need a restart or are Advanced were run in a separate approved pass, applied and undone without the restart). Not run
+on purpose: 9 (7 optional features, Copilot app removal, firewall on, which has no undo). Not applicable there: 8. *Disable Widgets*
 was refused by that Windows build (as its warning says) and changed nothing. The first run found two problems, fixed
 here: Metered Wi-Fi undo stored an explicit "Unrestricted" where Windows had no choice stored (the data usage value is
 now captured and put back exactly); Network adapter power saving was offered on PCs where no adapter has the option

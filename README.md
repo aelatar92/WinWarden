@@ -348,7 +348,7 @@ errors and warnings) and `gui-*.png`.
 | Restart in the middle | Hyper-V VM | Every tweak kept, no drift, `-UndoAll` back to the exact starting state |
 | GUI with UI Automation | Windows Sandbox and Hyper-V VM | All 34 pages with no error, Balanced through Preview and Apply, History > *Restore original state* matched the audit taken before |
 | Every repair, the 21 tools, Fleet over WinRM | Hyper-V VM | All passed after the 1.1.3 fixes (`winget upgrade --all` failed inside the fresh VM itself, and WinWarden reported it) |
-| Every tweak: apply, detect, undo, state compared (1.1.4, `tests\Host\Invoke-HostCycle.ps1`) | Real PC: Windows 11 26H2 (26300), Wi-Fi laptop, restore point first | 103 of 103 run passed, no setting left changed; 1 refused by this build as documented (Widgets policy); 20 not run on purpose (restart, optional features, app removal, no undo, Advanced); 8 not applicable here |
+| Every tweak: apply, detect, undo, state compared (1.1.4, `tests\Host\Invoke-HostCycle.ps1`) | Real PC: Windows 11 26H2 (26300), Wi-Fi laptop, restore point first | 114 of 114 run passed, no setting left changed (11 of them, restart-needing and Advanced, run with the owner's approval without the restart); 1 refused by this build as documented (Widgets policy); 9 not run on purpose (7 optional features, Copilot app removal, firewall on with no undo); 8 not applicable here |
 | Automated suite (1.1.4) | Real PC as administrator / Windows PowerShell 5.1 and PowerShell 7 | 146 of 146 |
 
 
