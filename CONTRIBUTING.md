@@ -2,7 +2,8 @@
 
 **English** · [العربية](#المساهمة-في-winwarden)
 
-Thank you for helping. WinWarden changes real Windows settings, so every change is held to one rule: **it must be
+Thank you for helping. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+WinWarden changes real Windows settings, so every change is held to one rule: **it must be
 previewable, verifiable and exactly undoable**.
 
 ## Reporting a bug or asking for a feature
@@ -46,7 +47,8 @@ Never commit reports, logs, sessions or backups: they contain personal paths, ac
 
 ## المساهمة في WinWarden
 
-شكراً على مساعدتك. WinWarden يغيّر إعدادات Windows حقيقية، لذلك كل تعديل يخضع لقاعدة واحدة: **يجب أن تكون
+شكراً على مساعدتك. كل المشاركين يلتزمون بـ[قواعد السلوك](CODE_OF_CONDUCT.md).
+WinWarden يغيّر إعدادات Windows حقيقية، لذلك كل تعديل يخضع لقاعدة واحدة: **يجب أن تكون
 معاينته ممكنة، ونتيجته قابلة للتحقق، والتراجع عنه دقيقاً**.
 
 ### الإبلاغ عن مشكلة أو طلب ميزة
