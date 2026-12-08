@@ -16,7 +16,10 @@ function Get-WinWardenServiceState {
     $p = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
     $delayed = 0; if ($null -ne $p.DelayedAutostart) { $delayed = [int]$p.DelayedAutostart }
     $type = switch ([int]$p.Start) { 2 { if ($delayed -eq 1) { 'AutomaticDelayed' } else { 'Automatic' } } 3 { 'Manual' } 4 { 'Disabled' } 0 { 'Boot' } 1 { 'System' } default { 'Unknown' } }
-    return [pscustomobject]@{ Exists = $true; Start = [int]$p.Start; Delayed = $delayed; StartupType = $type }
+    # Running is captured so Undo can start a Manual (trigger-start) service again that the apply stopped.
+    # Read-only probe: a service the SCM cannot report on is simply "not known to be running".
+    $running = [string](Get-Service -Name $Action.Name -ErrorAction SilentlyContinue).Status -eq 'Running'
+    return [pscustomobject]@{ Exists = $true; Start = [int]$p.Start; Delayed = $delayed; StartupType = $type; Running = $running }
 }
 
 function Test-WinWardenServiceApplied {
@@ -50,7 +53,10 @@ function Invoke-WinWardenServiceApply {
     if (-not $s.Exists) { Write-WinWardenLog -Component 'Service' -Level WARN -Message "Service $($Action.Name) not found - skipped."; return }
     Set-WinWardenServiceStartup -Name $Action.Name -StartupType $Action.StartupType
     if ($Action.Stop -and $Action.StartupType -eq 'Disabled') {
-        Stop-Service -Name $Action.Name -Force -ErrorAction SilentlyContinue
+        # The startup type (the persistent setting) is already set; a service that refuses to stop now stops at
+        # the next restart, so this is a warning in the log rather than a failed step.
+        try { Stop-Service -Name $Action.Name -Force -ErrorAction Stop }
+        catch { Write-WinWardenLog -Component 'Service' -Level WARN -Message "Service $($Action.Name) is disabled but did not stop now ($($_.Exception.Message)); it stops after a restart." }
     }
 }
 
@@ -68,7 +74,17 @@ function Restore-WinWardenServiceState {
             catch { Write-WinWardenLog -Component 'Service' -Level DEBUG -Message "Service $($Action.Name): DelayedAutostart not restored ($($_.Exception.Message))." }
         }
     }
-    if ($State.StartupType -in 'Automatic', 'AutomaticDelayed') { Start-Service -Name $Action.Name -ErrorAction SilentlyContinue }
+    # The startup type is the setting Undo restores: verify it, so a refused change is an error, not a silent pass.
+    $now = Get-WinWardenServiceState -Action $Action
+    if ($now.Exists -and $now.StartupType -ne $State.StartupType) {
+        throw "Service $($Action.Name): startup type is '$($now.StartupType)', expected '$($State.StartupType)' after restore."
+    }
+    # Automatic services start; a Manual one only if it was running before (older snapshots have no 'Running').
+    if ($State.StartupType -in 'Automatic', 'AutomaticDelayed' -or ($State.Running -eq $true -and $State.StartupType -ne 'Disabled')) {
+        # Starting is best effort (the service may depend on hardware or on another service), but it is logged.
+        try { Start-Service -Name $Action.Name -ErrorAction Stop }
+        catch { Write-WinWardenLog -Component 'Service' -Level WARN -Message "Service $($Action.Name): startup type restored, but it did not start ($($_.Exception.Message))." }
+    }
 }
 
 function Get-WinWardenServiceDescription { param($Action) @{ Target = "Service $($Action.Name)"; New = "$($Action.StartupType)" } }
@@ -107,7 +123,13 @@ function Set-WinWardenTaskState {
 function Invoke-WinWardenTaskApply { param([Parameter(Mandatory)]$Action, [string]$UserRoot) Set-WinWardenTaskState -Action $Action -State $Action.State }
 function Restore-WinWardenTaskState {
     param([Parameter(Mandatory)]$Action, [Parameter(Mandatory)]$State, [string]$UserRoot)
-    if ($State.Exists) { Set-WinWardenTaskState -Action $Action -State $State.State }
+    if (-not $State.Exists) { return }
+    if (-not (Get-WinWardenTaskObject -Action $Action)) {
+        # Removed since the snapshot (by Windows Update or by hand): there is nothing left to restore.
+        Write-WinWardenLog -Component 'Task' -Level WARN -Message "Task $($Action.TaskPath)$($Action.TaskName) no longer exists - nothing to restore."
+        return 'NotReverted'
+    }
+    Set-WinWardenTaskState -Action $Action -State $State.State
 }
 function Get-WinWardenTaskDescription { param($Action) @{ Target = "Task $($Action.TaskPath)$($Action.TaskName)"; New = $Action.State } }
 function Format-WinWardenTaskState { param($State) if (-not $State -or -not $State.Exists) { '(not present)' } else { $State.State } }
@@ -139,6 +161,12 @@ function Set-WinWardenFeatureState {
     else { Disable-WindowsOptionalFeature -Online -FeatureName $Name -NoRestart -ErrorAction Stop | Out-Null }
 }
 
+$script:WinWardenFeaturesAdded = @{}   # feature name -> other features its enabling turned on (see Complete-...)
+
+function Get-WinWardenEnabledFeatureNames {
+    return @(Get-WindowsOptionalFeature -Online -ErrorAction Stop | Where-Object { $_.State.ToString() -like 'Enable*' } | ForEach-Object { $_.FeatureName })
+}
+
 function Invoke-WinWardenFeatureApply {
     param([Parameter(Mandatory)]$Action, [string]$UserRoot)
     $s = Get-WinWardenFeatureState -Action $Action
@@ -147,15 +175,43 @@ function Invoke-WinWardenFeatureApply {
         else { Write-WinWardenLog -Component 'Feature' -Level WARN -Message "Optional feature $($Action.FeatureName) not available - skipped." }
         return
     }
-    if ($s.State -ne $Action.State) { Set-WinWardenFeatureState -Name $Action.FeatureName -State $Action.State }
+    $script:WinWardenFeaturesAdded.Remove($Action.FeatureName)
+    if ($s.State -eq $Action.State) { return }
+    # Enabling uses -All, which also turns on the parent features it needs: note which ones, so Undo can
+    # turn them off again instead of leaving them behind.
+    $before = if ($Action.State -eq 'Enabled') { Get-WinWardenEnabledFeatureNames } else { $null }
+    Set-WinWardenFeatureState -Name $Action.FeatureName -State $Action.State
+    if ($null -ne $before) {
+        $added = @(Get-WinWardenEnabledFeatureNames | Where-Object { $_ -notin $before -and $_ -ne $Action.FeatureName })
+        if ($added.Count) {
+            $script:WinWardenFeaturesAdded[$Action.FeatureName] = $added
+            Write-WinWardenLog -Component 'Feature' -Message "Enabling $($Action.FeatureName) also enabled: $($added -join ', ')."
+        }
+    }
+}
+
+function Complete-WinWardenFeatureState {
+    <# Adds the features enabled as dependencies to the snapshot state (see Complete-WinWardenActionState). #>
+    param([Parameter(Mandatory)]$Action, $State, [string]$UserRoot)
+    $added = $script:WinWardenFeaturesAdded[$Action.FeatureName]
+    if (-not $added) { return $null }
+    $h = [ordered]@{}; foreach ($p in $State.PSObject.Properties) { $h[$p.Name] = $p.Value }
+    $h.AddedFeatures = @($added)
+    return [pscustomobject]$h
 }
 
 function Restore-WinWardenFeatureState {
     param([Parameter(Mandatory)]$Action, [Parameter(Mandatory)]$State, [string]$UserRoot)
-    if ($State.Exists) {
-        $now = Get-WinWardenFeatureState -Action $Action
-        if ($now.State -ne $State.State) { Set-WinWardenFeatureState -Name $Action.FeatureName -State $State.State }
+    if (-not $State.Exists) { return }
+    $now = Get-WinWardenFeatureState -Action $Action
+    if ($now.State -ne $State.State) { Set-WinWardenFeatureState -Name $Action.FeatureName -State $State.State }
+    # Dependencies the apply turned on: off again, the named feature first (it depends on them).
+    $enabled = if (@($State.AddedFeatures).Count) { Get-WinWardenEnabledFeatureNames } else { @() }
+    foreach ($f in @($State.AddedFeatures)) {
+        if ($f -in $enabled) { Set-WinWardenFeatureState -Name $f -State 'Disabled' }
     }
+    $after = Get-WinWardenFeatureState -Action $Action
+    if ($after.Exists -and $after.State -ne $State.State) { throw "Optional feature $($Action.FeatureName) is '$($after.State)', expected '$($State.State)' after restore." }
 }
 function Get-WinWardenFeatureDescription { param($Action) @{ Target = "Optional feature $($Action.FeatureName)"; New = $Action.State } }
 function Format-WinWardenFeatureState {
@@ -163,5 +219,57 @@ function Format-WinWardenFeatureState {
     if ($State -and $State.Unknown) { 'unknown (needs administrator)' }
     elseif (-not $State -or -not $State.Exists) { '(not available)' }
     else { $State.State }
+}
+#endregion
+
+#region Hibernation (Perf.Hibernation) -------------------------------------------------------------
+# HibernateEnabled is written by 'powercfg /hibernate'. When it is missing, Windows uses HibernateEnabledDefault,
+# which differs between devices (it is 0 on some Modern Standby PCs), so both are read.
+$script:WinWardenPowerKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power'
+
+function Get-WinWardenHibernateSetting {
+    <# Raw HibernateEnabled ($null when the value does not exist). Read-only. #>
+    $k = Get-Item -LiteralPath $script:WinWardenPowerKey -ErrorAction Stop
+    if ($k.GetValueNames() -notcontains 'HibernateEnabled') { return $null }
+    return [int]$k.GetValue('HibernateEnabled')
+}
+
+function Test-WinWardenHibernationOff {
+    <# True when hibernation is off, from HibernateEnabled or, when it is missing, from HibernateEnabledDefault. #>
+    $v = Get-WinWardenHibernateSetting
+    if ($null -eq $v) {
+        $d = (Get-Item -LiteralPath $script:WinWardenPowerKey -ErrorAction Stop).GetValue('HibernateEnabledDefault')
+        if ($null -eq $d) { return $null }   # neither value: unknown, so Undo will not guess
+        $v = [int]$d
+    }
+    return ($v -eq 0)
+}
+
+function Restore-WinWardenHibernation {
+    <#
+        Undo of 'powercfg /hibernate off'. Turns hibernation on again (only called when it was on before, see
+        Restore-WinWardenExecState) and then puts HibernateEnabled back exactly as captured: removed when it did not
+        exist, so HibernateEnabledDefault decides again. Verified by reading the value back.
+    #>
+    param($Captured)
+    # Neither value existed before: whether hibernation was on cannot be known, so nothing is guessed.
+    if ($null -eq $Captured -and $null -eq (Get-Item -LiteralPath $script:WinWardenPowerKey -ErrorAction Stop).GetValue('HibernateEnabledDefault')) {
+        throw 'Hibernation was not restored: neither HibernateEnabled nor HibernateEnabledDefault existed before, so the previous state is unknown. Run "powercfg /hibernate on" to turn it on.'
+    }
+    # Continue inside: under Stop, Windows PowerShell 5.1 turns powercfg's stderr into a terminating error and the
+    # setting below would not be put back. The exit code is checked instead.
+    $o = & { $ErrorActionPreference = 'Continue'; & powercfg.exe /hibernate on 2>&1 }
+    if ($LASTEXITCODE -ne 0) {
+        # powercfg refuses on some PCs (no firmware support, VMs): the setting is still put back below.
+        Write-WinWardenLog -Component 'Undo' -Level WARN -Message ("powercfg /hibernate on failed (exit $LASTEXITCODE): " + (@($o) -join ' ') + ' The previous HibernateEnabled setting is put back, but this PC cannot use hibernation right now.')
+        $global:LASTEXITCODE = 0
+    }
+    if ($null -eq $Captured) {
+        if ($null -ne (Get-WinWardenHibernateSetting)) { Remove-ItemProperty -LiteralPath $script:WinWardenPowerKey -Name HibernateEnabled -ErrorAction Stop }
+    } else {
+        Set-ItemProperty -LiteralPath $script:WinWardenPowerKey -Name HibernateEnabled -Value ([int]$Captured) -Type DWord -ErrorAction Stop
+    }
+    $now = Get-WinWardenHibernateSetting
+    if ($now -ne $Captured) { throw "HibernateEnabled is '$now' after undo, expected '$(if ($null -eq $Captured) { '(missing)' } else { $Captured })'." }
 }
 #endregion

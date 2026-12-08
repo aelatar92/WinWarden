@@ -26,16 +26,23 @@ function Remove-WinWardenApps {
     $session = New-WinWardenSession -Mode Repair -Items @($Package | ForEach-Object { "App:$_" })
     Write-WinWardenLog -Component 'Apps' -SessionId $session.Id -Message "Removing $($Package.Count) app(s), scope $Scope$(if ($Provisioned) { ' + provisioned' })."
     $removed = @()
+    $failed = 0
     if ($Scope -eq 'AllUsers') {
+        $before = $script:WinWardenLogErrors
         $removed = Remove-WinWardenAppxPackages -Names $Package -Provisioned:$Provisioned
+        $failed = $script:WinWardenLogErrors - $before
     } else {
+        # "Current user" is the person signed in, not an administrator account the process was elevated with.
+        $u = Get-WinWardenSignedInUser
+        if (-not $u.Interactive) { throw 'Nobody is signed in to this session: use -Scope AllUsers, or run WinWarden in the user''s session.' }
+        $userArg = if ($u.Other) { " -User '$($u.Sid)'" } else { '' }
         foreach ($n in $Package) {
             $n2 = $n -replace "'", "''"
             try {
-                $r = Invoke-WinWardenAppx -Script "Get-AppxPackage -Name '$n2' | ForEach-Object { Remove-AppxPackage -Package `$_.PackageFullName -ErrorAction Stop; `$_.Name }"
+                $r = Invoke-WinWardenAppx -Script "Get-AppxPackage -Name '$n2'$userArg | ForEach-Object { Remove-AppxPackage -Package `$_.PackageFullName$userArg -ErrorAction Stop; `$_.Name }"
                 $removed += @($r)
-                foreach ($x in @($r)) { Write-WinWardenLog -Component 'Apps' -Level OK -Message "Removed $x (current user)" }
-            } catch { Write-WinWardenLog -Component 'Apps' -Level ERROR -Message "Failed to remove ${n}: $($_.Exception.Message)" }
+                foreach ($x in @($r)) { Write-WinWardenLog -Component 'Apps' -Level OK -Message "Removed $x ($($u.UserName))" }
+            } catch { $failed++; Write-WinWardenLog -Component 'Apps' -Level ERROR -Message "Failed to remove ${n}: $($_.Exception.Message)" }
         }
         if ($Provisioned) {
             foreach ($pp in Get-WinWardenAppxProvisioned -Names $Package) {
@@ -46,8 +53,9 @@ function Remove-WinWardenApps {
         }
     }
     Add-WinWardenJournal -Session $session -Entry @{ Removed = @($removed); Scope = $Scope }
-    Update-WinWardenSession -Session $session -Set @{ Status = 'Completed'; Finished = (Get-Date).ToString('o'); Summary = @{ Removed = @($removed) } }
-    return [pscustomobject]@{ SessionId = $session.Id; Removed = @($removed) }
+    $status = if ($failed -gt 0) { 'CompletedWithErrors' } else { 'Completed' }
+    Update-WinWardenSession -Session $session -Set @{ Status = $status; Finished = (Get-Date).ToString('o'); Summary = @{ Removed = @($removed); Failed = $failed } }
+    return [pscustomobject]@{ SessionId = $session.Id; Status = $status; Removed = @($removed); Failed = $failed }
 }
 
 function Test-WinWardenWinget { return [bool](Get-Command winget.exe -ErrorAction SilentlyContinue) }

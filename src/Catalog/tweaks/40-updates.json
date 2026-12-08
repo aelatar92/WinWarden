@@ -8,8 +8,8 @@
     {
       "Id": "Updates.SecurityOnly", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "Behaviour",
       "Title": "Security-focused updates (defer features)",
-      "Description": "Defers feature updates (new Windows versions) by 365 days and quality updates by 4 days. Security fixes keep arriving.",
-      "Warnings": ["New Windows features arrive up to a year later.", "Deferral policies are ignored on Windows Home."],
+      "Description": "Defers feature updates (new Windows versions) by 365 days and monthly quality updates, which carry the security fixes, by 4 days.",
+      "Warnings": ["New Windows features arrive up to a year later.", "Monthly security fixes are installed 4 days after Microsoft releases them.", "Deferral policies are ignored on Windows Home."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "Name": "DeferFeatureUpdates", "Value": 1 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "Name": "DeferFeatureUpdatesPeriodInDays", "Value": 365 },
@@ -21,12 +21,14 @@
       "Id": "Updates.NoAutoReboot", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Behaviour",
       "Title": "No automatic restart while signed in",
       "Description": "Windows Update will not restart the PC on its own while a user is signed in.",
+      "Warnings": ["Windows honours this only when Automatic Updates is set to download and schedule the install (AUOptions = 4); otherwise restarts are still scheduled outside active hours.", "Updates that need a restart can stay pending for a long time if you rarely restart."],
       "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "Name": "NoAutoRebootWithLoggedOnUsers", "Value": 1 } ]
     },
     {
       "Id": "Updates.ActiveHours", "Kind": "Tweak", "Risk": "Safe", "Recommended": false, "Group": "Behaviour",
       "Title": "Active hours 08:00 - 23:00",
       "Description": "Windows Update does not restart the PC between 08:00 and 23:00.",
+      "Warnings": ["Outside 08:00 - 23:00 Windows may restart to finish updates; active hours can no longer be changed or adjusted automatically in Settings."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "Name": "SetActiveHours", "Value": 1 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "Name": "ActiveHoursStart", "Value": 8 },
@@ -37,8 +39,9 @@
       "Id": "Updates.NoAsap", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Behaviour",
       "Title": "Don't get the latest updates as soon as available",
       "Description": "Turns off early delivery of non-security preview features.",
+      "Warnings": ["New optional features from monthly updates arrive later; security updates are not delayed."],
       "MinBuild": 22621,
-      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings", "Name": "IsContinuousInnovationOptedIn", "Value": 0 } ]
+      "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings", "Name": "IsContinuousInnovationOptedIn", "Value": 0, "Default": { "Delete": true } } ]
     },
     {
       "Id": "Updates.ExcludeDrivers", "Kind": "Tweak", "Risk": "Moderate", "Recommended": false, "Group": "Behaviour",
@@ -51,12 +54,14 @@
       "Id": "Updates.NoDeviceMetadata", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Behaviour",
       "Title": "Don't download manufacturer apps and icons",
       "Description": "Stops automatic download of device manufacturer apps and custom icons when hardware is connected.",
+      "Warnings": ["New devices may show generic names and icons, and manufacturer companion apps are not installed automatically."],
       "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Device Metadata", "Name": "PreventDeviceMetadataFromNetwork", "Value": 1 } ]
     },
     {
       "Id": "Updates.DeliveryOptimization", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Delivery",
       "Title": "Disable peer-to-peer update sharing",
       "Description": "Updates are downloaded only from Microsoft; your PC no longer uploads update data to other PCs.",
+      "Warnings": ["Updates are downloaded from Microsoft only (HTTP, no peers): on networks with several PCs, updates use more internet bandwidth."],
       "Actions": [ { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization", "Name": "DODownloadMode", "Value": 0 } ]
     }
   ]

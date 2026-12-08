@@ -21,7 +21,7 @@ section{background:var(--card);border:1px solid var(--line);border-radius:8px;pa
 h2{font-size:16px;margin:0 0 10px}
 table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--muted);font-weight:600}pre{white-space:pre-wrap;margin:0;font:12px/1.45 Consolas,monospace}
-.OK,.Applied,.Pass,.Completed{color:var(--ok)}.WARN,.Warn,.Partial,.CompletedWithErrors{color:var(--warn)}.Error,.ERROR,.Fail,.Failed{color:var(--err)}
+.OK,.Applied,.Pass,.Completed{color:var(--ok)}.WARN,.Warn,.Partial,.CompletedWithErrors{color:var(--warn)}.RollbackFailed,.Error,.ERROR,.Fail,.Failed{color:var(--err)}
 </style></head><body><main>
 <h1>$(ConvertTo-WinWardenHtmlEncoded $Title)</h1>
 <div class="sub">WinWarden $script:WinWardenVersion &middot; $env:COMPUTERNAME &middot; $((Get-Date).ToString('yyyy-MM-dd HH:mm'))</div>

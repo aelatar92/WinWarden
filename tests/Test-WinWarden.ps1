@@ -176,6 +176,238 @@ Test-Case 'rollback-on-error undoes earlier steps' {
     Assert-Equal 'RolledBack' $r.Status 'status'
     Assert-Equal 9 ((Get-ItemProperty $testKey).A) 'A rolled back'
 }
+
+Write-Host "`n1.1.4: undo integrity and the signed-in user" -ForegroundColor Cyan
+function Invoke-WithOverride {
+    <# Runs $Body with function $Name replaced by $With, and always puts the original back
+       (assigning ${function:X} replaces the script-level function, it does not shadow it). #>
+    param([string]$Name, [scriptblock]$With, [scriptblock]$Body)
+    # A cmdlet (no function of that name yet) is shadowed by the function and the function is removed afterwards.
+    $fn = Get-Item "function:$Name" -ErrorAction SilentlyContinue
+    $orig = if ($fn) { $fn.ScriptBlock } else { $null }
+    try { Set-Item "function:script:$Name" $With; & $Body }
+    finally { if ($orig) { Set-Item "function:script:$Name" $orig } else { Remove-Item "function:script:$Name" -ErrorAction SilentlyContinue } }
+}
+Test-Case 'a failed restore keeps the item active, and a second undo retries it' {
+    New-ItemProperty $testKey -Name A -PropertyType DWord -Value 9 -Force | Out-Null
+    $r = Invoke-WinWardenApply -Id 'Test.Item' -NoRestorePoint
+    $u = Invoke-WithOverride 'Restore-WinWardenRegistryState' { param($Action, $State, $UserRoot) throw 'simulated restore failure' } { Undo-WinWardenSession -SessionId $r.SessionId }
+    Assert-True ($u.Failed -gt 0) 'failure not reported'
+    Assert-Equal 'CompletedWithErrors' $u.Status 'undo status'
+    Assert-True ('Test.Item' -in @($u.NotUndoneItems)) 'item not listed as still in effect'
+    Assert-True ('Test.Item' -notin @((Get-WinWardenSession -Id $r.SessionId).Meta.UndoneItems)) 'failed item was marked undone'
+    Assert-True (@(Get-WinWardenUndoAllPlan | Where-Object { $_.Id -eq $r.SessionId }).Count -eq 1) 'session dropped from Undo all'
+    $u2 = Undo-WinWardenSession -SessionId $r.SessionId
+    Assert-Equal 0 $u2.Failed 'retry failed'
+    Assert-Equal 9 ((Get-ItemProperty $testKey).A) 'A restored on retry'
+    Assert-True ('Test.Item' -in @((Get-WinWardenSession -Id $r.SessionId).Meta.UndoneItems)) 'not marked undone after a good retry'
+}
+Test-Case 'a registry restore that does not stick is an error, not a silent pass' {
+    New-ItemProperty $testKey -Name A -PropertyType DWord -Value 9 -Force | Out-Null
+    $r = Invoke-WinWardenApply -Id 'Test.Item' -NoRestorePoint
+    # Simulates a write the system refuses quietly: the read-back check must catch it.
+    $u = Invoke-WithOverride 'Set-WinWardenRegistryValue' { param($ProviderPath, $Name, $Kind, $Value) } { Undo-WinWardenSession -SessionId $r.SessionId }
+    Assert-True ($u.Failed -gt 0) 'unverified restore reported as success'
+    Assert-Equal 1 ((Get-ItemProperty $testKey).A) 'value should still be the applied one'
+    $null = Undo-WinWardenSession -SessionId $r.SessionId
+    Assert-Equal 9 ((Get-ItemProperty $testKey).A) 'restored on retry'
+}
+Test-Case 'registry state comparison is exact per kind' {
+    $s = { param($k, $v) [pscustomobject]@{ ValueExists = $true; Kind = $k; Value = $v } }
+    Assert-True (Test-WinWardenRegistryStateEqual (& $s 'DWord' 4294967295) (& $s 'DWord' ([uint32]4294967295))) 'DWord max'
+    Assert-True (-not (Test-WinWardenRegistryStateEqual (& $s 'DWord' 1) (& $s 'DWord' 0))) 'DWord differs'
+    Assert-True (-not (Test-WinWardenRegistryStateEqual (& $s 'String' 'On') (& $s 'String' 'on'))) 'string case'
+    Assert-True (-not (Test-WinWardenRegistryStateEqual (& $s 'String' '1') (& $s 'DWord' 1))) 'kind differs'
+    Assert-True (Test-WinWardenRegistryStateEqual ([pscustomobject]@{ ValueExists = $false }) ([pscustomobject]@{ ValueExists = $false; KeyExists = $true })) 'both absent'
+    Assert-True (-not (Test-WinWardenRegistryStateEqual ([pscustomobject]@{ ValueExists = $false }) (& $s 'DWord' 0))) 'absent vs present'
+}
+Test-Case 'rollback that cannot restore is RollbackFailed and stays undoable' {
+    New-ItemProperty $testKey -Name A -PropertyType DWord -Value 9 -Force | Out-Null
+    $r = Invoke-WithOverride 'Restore-WinWardenRegistryState' { param($Action, $State, $UserRoot) throw 'simulated restore failure' } { Invoke-WinWardenApply -Id 'Test.Item', 'Test.Bad' -NoRestorePoint -RollbackOnError }
+    Assert-Equal 'RollbackFailed' $r.Status 'status'
+    Assert-True (@(Get-WinWardenUndoAllPlan | Where-Object { $_.Id -eq $r.SessionId }).Count -eq 1) 'hidden from Undo all'
+    $null = Undo-WinWardenSession -SessionId $r.SessionId
+    Assert-Equal 9 ((Get-ItemProperty $testKey).A) 'restored by a later undo'
+}
+Test-Case 'elevated with another account: per-user changes go to the signed-in user''s hive' {
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    New-ItemProperty $testKey -Name A -PropertyType DWord -Value 9 -Force | Out-Null
+    $saved = $script:WinWardenSignedInUser
+    try {
+        # Pretend the signed-in user is someone else; their hive is our own (loaded at HKEY_USERS\<sid>), so the
+        # test can see where the engine writes without a second account.
+        $script:WinWardenSignedInUser = [pscustomobject]@{ Sid = $me; UserName = 'someone'; Profile = $env:USERPROFILE; Local = $env:LOCALAPPDATA; Roaming = $env:APPDATA; Hkcu = "Registry::HKEY_USERS\$me"; Other = $true; Interactive = $true }
+        $t = @(Get-WinWardenUserTargets -Target Current)
+        Assert-Equal "HKEY_USERS\$me" $t[0].Root 'target root'
+        Assert-Equal "Registry::HKEY_USERS\$me\Software\X" (Get-WinWardenUserRegistryPath -Path 'HKCU:\Software\X') 'user registry path'
+        $r = Invoke-WinWardenApply -Id 'Test.Item' -NoRestorePoint
+        $roots = @((Get-WinWardenSession -Id $r.SessionId).Snapshot | Where-Object { $_.Type -eq 'Registry' } | ForEach-Object { $_.UserRoot } | Select-Object -Unique)
+        Assert-Equal "HKEY_USERS\$me" ($roots -join ',') 'snapshot user root'
+        Assert-Equal 1 ((Get-ItemProperty $testKey).A) 'applied in the user hive'
+        $u = Undo-WinWardenSession -SessionId $r.SessionId
+        Assert-Equal 0 $u.Failed 'undo failed'
+        Assert-Equal 9 ((Get-ItemProperty $testKey).A) 'restored'
+    } finally { $script:WinWardenSignedInUser = $saved }
+}
+Test-Case 'no signed-in user (Remoting / Fleet): per-user items are skipped, never written to the admin hive' {
+    $saved = $script:WinWardenSignedInUser
+    try {
+        $script:WinWardenSignedInUser = [pscustomobject]@{ Sid = 'S-1-5-18'; UserName = 'remote'; Hkcu = 'HKCU:'; Other = $false; Interactive = $false }
+        $plan = New-WinWardenPlan -Id 'Test.Item'
+        Assert-Equal 0 @($plan.Items).Count 'planned items'
+        Assert-True (@($plan.Skipped | Where-Object { $_.Id -eq 'Test.Item' -and $_.Reason -match 'signed in' }).Count -eq 1) 'skip reason'
+        $machine = [pscustomobject]@{ Type = 'Registry'; Path = 'HKLM:\SOFTWARE\WinWarden-Test'; Name = 'X'; Value = 1 }
+        Assert-Equal 1 @(Get-WinWardenActionRoots -Action $machine -Targets (Get-WinWardenUserTargets -Target Current)).Count 'machine-wide action still runs'
+    } finally { $script:WinWardenSignedInUser = $saved }
+}
+Test-Case 'registry undo removes exactly the keys the apply created' {
+    New-Item "$testKey\Keep" -Force | Out-Null
+    $a = [pscustomobject]@{ Type = 'Registry'; Path = "$testKey\Keep\New1\New2"; Name = 'V'; Value = 1 }
+    $s = Get-WinWardenRegistryState -Action $a | ConvertTo-Json | ConvertFrom-Json
+    Assert-Equal 2 $s.MissingDepth 'missing levels'
+    Invoke-WinWardenRegistryApply -Action $a
+    Restore-WinWardenRegistryState -Action $a -State $s
+    Assert-True (-not (Test-Path "$testKey\Keep\New1")) 'created parent key left behind'
+    Assert-True (Test-Path "$testKey\Keep") 'pre-existing key removed'
+    Remove-Item "$testKey\Keep" -Recurse -Force
+}
+Test-Case 'REG_NONE and REG_BINARY values survive a snapshot and come back' {
+    New-Item $testKey -Force | Out-Null
+    New-ItemProperty $testKey -Name N -PropertyType None -Value ([byte[]](7, 8)) -Force | Out-Null
+    New-ItemProperty $testKey -Name B -PropertyType Binary -Value ([byte[]](1, 2, 3)) -Force | Out-Null
+    foreach ($n in 'N', 'B') {
+        $a = [pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = $n; Value = 5 }
+        $s = Get-WinWardenRegistryState -Action $a | ConvertTo-Json | ConvertFrom-Json
+        Invoke-WinWardenRegistryApply -Action $a
+        Restore-WinWardenRegistryState -Action $a -State $s
+    }
+    $k = Get-Item $testKey
+    Assert-Equal 'None' $k.GetValueKind('N') 'N kind'; Assert-Equal '7,8' ($k.GetValue('N') -join ',') 'N data'
+    Assert-Equal 'Binary' $k.GetValueKind('B') 'B kind'; Assert-Equal '1,2,3' ($k.GetValue('B') -join ',') 'B data'
+}
+Test-Case 'registry restore writes where the action points now, not the stale path in the snapshot' {
+    New-Item $testKey -Force | Out-Null
+    $a = [pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'R'; Value = 2 }
+    $stale = [pscustomobject]@{ Path = 'Registry::HKEY_USERS\WinWarden_Gone\Software\X'; KeyExists = $true; ValueExists = $true; Kind = 'DWord'; Value = 4 }
+    Restore-WinWardenRegistryState -Action $a -State $stale
+    Assert-Equal 4 ((Get-ItemProperty $testKey).R) 'value restored at the action path'
+}
+Test-Case 'a Default marked Keep gives no fallback (never a weaker security value)' {
+    $a = [pscustomobject]@{ Type = 'Registry'; Path = 'HKLM:\SYSTEM\X'; Name = 'Enabled'; Value = 1; Default = [pscustomobject]@{ Keep = $true } }
+    Assert-True ($null -eq (Get-WinWardenRegistryDefaultState -Action $a)) 'Keep produced a default'
+}
+Test-Case 'catalog validation enforces Warnings and registry Defaults' {
+    $reg = { param($d) $x = [pscustomobject]@{ Type = 'Registry'; Path = 'HKLM:\SOFTWARE\X'; Name = 'V'; Value = 1 }; if ($d) { $x | Add-Member -NotePropertyName Default -NotePropertyValue $d }; $x }
+    $item = { param($w, $a) [pscustomobject]@{ Id = 'T.X'; Title = 't'; Description = 'd'; Kind = 'Tweak'; Risk = 'Safe'; Warnings = $w; Actions = @($a) } }
+    # The validator returns its list with a leading comma: unroll it through the pipeline before counting.
+    $check = { param($i) @(Test-WinWardenCatalogItem -Item $i | ForEach-Object { $_ }) }
+    Assert-True (@(& $check (& $item @() (& $reg ([pscustomobject]@{ Value = 0 })))) -match 'Warnings').Count -eq 1 'missing Warnings accepted'
+    Assert-True (@(& $check (& $item @('w') (& $reg $null))) -match 'needs a Default').Count -eq 1 'missing Default accepted'
+    Assert-Equal 0 @(& $check (& $item @('w') (& $reg ([pscustomobject]@{ Value = 0 })))).Count 'Default Value 0 rejected'
+    Assert-True (@(& $check (& $item @('w') (& $reg ([pscustomobject]@{ Value = 0; Delete = $true })))) -match 'exactly one').Count -eq 1 'two defaults accepted'
+    $bad = & $item @('w') (& $reg ([pscustomobject]@{ Keep = $true })); $bad | Add-Member -NotePropertyName Requires -NotePropertyValue @('Pro')
+    Assert-True (@(& $check $bad) -match 'unknown Requires').Count -eq 1 'unknown Requires accepted'
+}
+Test-Case 'enabling a feature records the dependencies it turned on, and undo turns them off' {
+    $script:ff = [System.Collections.Generic.List[string]]@('A'); $script:fset = [System.Collections.Generic.List[string]]::new()
+    $a = [pscustomobject]@{ Type = 'Feature'; FeatureName = 'Main'; State = 'Enabled' }
+    Invoke-WithOverride 'Get-WinWardenEnabledFeatureNames' { @($script:ff) } {
+        Invoke-WithOverride 'Get-WinWardenFeatureState' { param($Action) [pscustomobject]@{ Exists = $true; State = $(if ($Action.FeatureName -in $script:ff) { 'Enabled' } else { 'Disabled' }) } } {
+            Invoke-WithOverride 'Set-WinWardenFeatureState' { param($Name, $State) $script:fset.Add("$Name=$State"); if ($State -eq 'Enabled') { $script:ff.Add($Name); $script:ff.Add('Dep') } else { [void]$script:ff.Remove($Name) } } {
+                $before = Get-WinWardenFeatureState -Action $a
+                Invoke-WinWardenFeatureApply -Action $a
+                $done = Complete-WinWardenActionState -Action $a -State $before
+                Assert-Equal 'Dep' (@($done.AddedFeatures) -join ',') 'added features recorded'
+                Restore-WinWardenFeatureState -Action $a -State ($done | ConvertTo-Json | ConvertFrom-Json)
+                Assert-True ('Dep' -notin $script:ff) 'dependency left enabled'
+                Assert-True ('Main' -notin $script:ff) 'feature left enabled'
+            }
+        }
+    }
+}
+Test-Case 'app removal that fails is an error, and its undo is reported as not reverted' {
+    $script:threw = $false
+    Invoke-WithOverride 'Get-WinWardenAppxInstalled' { param($Names) [pscustomobject]@{ Name = 'Fake.App'; PackageFullName = 'Fake.App_1'; NonRemovable = $false } } {
+        Invoke-WithOverride 'Invoke-WinWardenAppx' { param($Script) throw 'access denied' } {
+            try { Invoke-WinWardenAppxRemoveApply -Action ([pscustomobject]@{ Type = 'AppxRemove'; Packages = @('Fake.App') }) } catch { $script:threw = $true }
+        }
+    }
+    Assert-True $script:threw 'failed removal reported as success'
+    Assert-Equal 'NotReverted' (Restore-WinWardenAppxRemoveState -Action ([pscustomobject]@{ Packages = @('Fake.App') }) -State ([pscustomobject]@{ Installed = @('Fake.App') })) 'undo result'
+}
+Test-Case 'Lockdown never blocks outbound traffic when an allow rule could not be created' {
+    $script:blocked = $false
+    Invoke-WithOverride 'New-WinWardenLockdownRule' { param($Program, $Service) throw 'rule failed' } {
+        Invoke-WithOverride 'Set-NetFirewallProfile' { $script:blocked = $true } {
+            Invoke-WithOverride 'Get-NetFirewallRule' { @() } {
+                $threw = $false; try { Enable-WinWardenLockdown } catch { $threw = $true }
+                Assert-True $threw 'no error reported'
+            }
+        }
+    }
+    Assert-True (-not $script:blocked) 'outbound traffic was blocked without allow rules'
+}
+Test-Case 'a risky repair does not run when its restore point fails' {
+    $script:ran = $false
+    $id = @($cat.Items | Where-Object { $_.Kind -eq 'Repair' -and $_.Risk -ne 'Safe' -and -not $_.NoRestorePoint -and $_.Handler -ne 'CreateRestorePoint' -and $_.Supported } | Select-Object -First 1)[0]
+    Invoke-WithOverride 'New-WinWardenRestorePoint' { param($Description) $false } {
+        Invoke-WithOverride 'Backup-WinWardenNetworkConfig' { 'backup' } {
+            Invoke-WithOverride "Invoke-WinWardenRepair_$($id.Handler)" { param($Item, $Options) $script:ran = $true } {
+                $r = Invoke-WinWardenRepair -Id $id.Id
+                Assert-Equal 'Failed' $r.Status 'status'
+                Assert-True ($r.Error -match 'restore point') 'reason'
+            }
+        }
+    }
+    Assert-True (-not $script:ran) "$($id.Id) ran without its restore point"
+}
+Test-Case 'per-user repairs refuse when nobody is signed in or another account runs them' {
+    $saved = $script:WinWardenSignedInUser
+    try {
+        $script:WinWardenSignedInUser = [pscustomobject]@{ Sid = 'S-1-5-18'; UserName = 'svc'; Other = $false; Interactive = $false }
+        $t = $false; try { Assert-WinWardenRepairUser } catch { $t = $true }; Assert-True $t 'session 0 accepted'
+        $script:WinWardenSignedInUser = [pscustomobject]@{ Sid = 'S-1-5-21-1-2-3-1001'; UserName = 'someone'; Other = $true; Interactive = $true }
+        $t = $false; try { Assert-WinWardenRepairUser -NoOtherAccount } catch { $t = $true }; Assert-True $t 'other account accepted'
+        $t = $false; try { Get-WinWardenTaskUserId } catch { $t = $true }; Assert-True $t 'unknown SID gave a task user'
+    } finally { $script:WinWardenSignedInUser = $saved }
+}
+Test-Case 'Fleet uses the target''s ProgramData and a config name that cannot replace the script' {
+    $a = Get-WinWardenFleetArguments -Mode Apply -ConfigName 'fleet-config-WinWarden.ps1' -BinPath 'D:\PD\WinWarden\bin'
+    Assert-True ($a -contains 'D:\PD\WinWarden\bin\WinWarden.ps1') 'script path'
+    Assert-True ($a -contains 'D:\PD\WinWarden\bin\fleet-config-WinWarden.ps1') 'config path'
+}
+Test-Case 'Wi-Fi backups are encrypted on disk and decrypt back' {
+    $d = Join-Path $env:WinWarden_DATA 'wifi'; New-Item -ItemType Directory $d -Force | Out-Null
+    $xml = '<WLANProfile><name>T</name><keyMaterial>secret</keyMaterial></WLANProfile>'
+    Set-Content -LiteralPath "$d\T.xml" -Value $xml -Encoding UTF8
+    Protect-WinWardenWifiExport -Folder $d
+    Assert-True (-not (Test-Path "$d\T.xml")) 'clear-text file left'
+    Assert-True ([IO.File]::ReadAllText("$d\T.xml.dpapi") -notmatch 'secret') 'key readable on disk'
+    $c = Unprotect-WinWardenWifiFile -Path "$d\T.xml.dpapi"
+    Assert-True ((Get-Content -LiteralPath $c -Raw) -match 'secret') 'round-trip'
+    Remove-Item $d -Recurse -Force
+}
+Test-Case 'the log follows the date in long runs' {
+    $d = Join-Path $env:WinWarden_DATA 'logroll'; New-Item -ItemType Directory $d -Force | Out-Null
+    $savedFile = $script:WinWardenLogFile; $savedDir = $script:WinWardenLogDir; $savedDay = $script:WinWardenLogDay
+    try {
+        Initialize-WinWardenLog -Directory $d | Out-Null
+        $script:WinWardenLogDay = '19990101'; $script:WinWardenLogFile = Join-Path $d 'WinWarden-19990101.jsonl'
+        Write-WinWardenLog -Message 'after midnight'
+        Assert-True (Test-Path (Join-Path $d ('WinWarden-{0}.jsonl' -f (Get-Date).ToString('yyyyMMdd')))) 'record went to the old day'
+    } finally { $script:WinWardenLogFile = $savedFile; $script:WinWardenLogDir = $savedDir; $script:WinWardenLogDay = $savedDay }
+}
+Test-Case 'every source file is loaded in the same order by the app, the tests and the Sandbox harness' {
+    $rx = "'((?:Core|Actions|Modules|UI)\\[A-Za-z]+\.ps1)'"
+    $app = @([regex]::Matches((Get-Content (Join-Path $src 'WinWarden.ps1') -Raw), $rx) | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -notin 'UI\Tui.ps1', 'UI\Gui.ps1', 'UI\GuiInsight.ps1' })
+    $test = @([regex]::Matches((Get-Content $PSCommandPath -TotalCount 22 | Out-String), $rx) | ForEach-Object { $_.Groups[1].Value })
+    $sbox = @([regex]::Matches((Get-Content (Join-Path $PSScriptRoot 'Sandbox\Invoke-InSandbox.ps1') -Raw), $rx) | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    Assert-Equal ($app -join ',') ($test -join ',') 'tests'
+    Assert-Equal ($app -join ',') ($sbox -join ',') 'Sandbox harness'
+    $files = @(Get-ChildItem $src -Recurse -Filter *.ps1 | Where-Object { $_.Name -ne 'WinWarden.ps1' } | ForEach-Object { $_.FullName.Substring($src.Length + 1) })
+    $notLoaded = @($files | Where-Object { $_ -notin $app -and $_ -notin 'UI\Tui.ps1', 'UI\Gui.ps1', 'UI\GuiInsight.ps1' })
+    Assert-Equal '' ($notLoaded -join ',') 'source files nobody loads'
+}
 Test-Case 'config export / import round-trip' {
     $file = Join-Path $env:WinWarden_DATA 'cfg.json'
     Export-WinWardenConfig -Id 'Privacy.AdvertisingId', 'Ads.BingSearch' -Path $file
@@ -501,7 +733,11 @@ Test-Case 'gpt.ini keeps the extensions and lines of other tools' {
 }
 Test-Case 'versions with a pre-release suffix compare' {
     Assert-Equal -1 (Compare-WinWardenVersion -A '1.1.1' -B 'v1.2.0-beta.1') 'pre-release newer'
-    Assert-Equal 0 (Compare-WinWardenVersion -A 'v1.2.0-rc1' -B '1.2.0') 'suffix ignored'
+    # A pre-release is older than its release, so a beta user is offered the final version.
+    Assert-Equal -1 (Compare-WinWardenVersion -A 'v1.2.0-rc1' -B '1.2.0') 'pre-release before release'
+    Assert-Equal 1 (Compare-WinWardenVersion -A '1.2.0' -B 'v1.2.0-rc1') 'release after pre-release'
+    Assert-Equal 0 (Compare-WinWardenVersion -A 'v1.2.0' -B '1.2.0') 'same version'
+    Assert-Equal -1 (Compare-WinWardenVersion -A '1.2.0-beta.1' -B '1.2.0-beta.2') 'two pre-releases'
 }
 Test-Case 'update hash list matches exact file names, and the launcher is verified too' {
     $d = Join-Path $env:WinWarden_DATA 'upd2'; New-Item -ItemType Directory $d -Force | Out-Null
@@ -641,6 +877,159 @@ Test-Case 'Disk Cleanup uses /sagerun (no blocking dialog) and never cleans Down
     Assert-True ($def -notmatch 'ArgumentList "[^"]*VERYLOWDISK') 'still uses /VERYLOWDISK'
     foreach ($h in 'DownloadsFolder', 'Recycle Bin', 'Previous Installations', 'Update Cleanup') {
         Assert-True ($h -notin $script:WinWardenCleanupHandlers) "$h must not be cleaned"
+    }
+}
+
+Write-Host "`n1.1.4: findings of the host test cycle" -ForegroundColor Cyan
+Test-Case 'a refused registry write fails the step even when the caller uses ErrorAction Continue' {
+    $k = "$testKey\Denied"; New-Item $k -Force | Out-Null
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $rule = New-Object Security.AccessControl.RegistryAccessRule($me, 'SetValue', 'Deny')
+    # The ACL is changed through a handle opened for permissions only: Set-Acl asks for write access, which the
+    # deny rule itself refuses, so it could not take the rule away again.
+    $setAcl = { param([bool]$Add)
+        $rk = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\WinWarden-Test\Denied', [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Security.AccessControl.RegistryRights]'ChangePermissions, ReadPermissions')
+        $acl = $rk.GetAccessControl()
+        if ($Add) { $acl.AddAccessRule($rule) } else { [void]$acl.RemoveAccessRuleAll($rule) }
+        $rk.SetAccessControl($acl); $rk.Close()
+    }
+    & $setAcl $true
+    try {
+        & { $ErrorActionPreference = 'Continue'; try { Invoke-WinWardenRegistryApply -Action ([pscustomobject]@{ Path = $k; Name = 'V'; Value = 1 }) 2>$null } catch { $script:threwDenied = $true } }
+        Assert-True $script:threwDenied 'a write refused by the ACL was reported as done'
+    } finally { & $setAcl $false; $script:threwDenied = $false }
+}
+Test-Case 'a registry write that does not read back fails the step' {
+    $threw = $false
+    Invoke-WithOverride 'Test-WinWardenRegistryApplied' { param($Action, $UserRoot) $false } {
+        try { Invoke-WinWardenRegistryApply -Action ([pscustomobject]@{ Path = $testKey; Name = 'RB'; Value = 1 }) } catch { $script:threwRb = $true }
+    }
+    Assert-True $script:threwRb 'a value that does not read back was reported as done'
+    $script:threwRb = $false
+}
+Test-Case 'an item that is not in effect after a clean apply is an error, not OK' {
+    $r = Invoke-WithOverride 'Get-WinWardenItemStatus' { param($Item, $Targets) 'NotApplied' } {
+        Invoke-WinWardenAdhoc -Id 'Custom.NotInEffect' -Title 'not in effect' -Actions @([pscustomobject]@{ Type = 'Registry'; Path = $testKey; Name = 'NIE'; Value = 5 })
+    }
+    Assert-Equal 'CompletedWithErrors' $r.Status 'session status'
+    Assert-Equal 'Error' (@($r.Summary.Results)[0].Result) 'item result'
+    $u = Undo-WinWardenSession -SessionId $r.SessionId
+    Assert-Equal 0 $u.Failed 'undo of the partial change'
+    Assert-True ($null -eq (Get-ItemProperty $testKey -Name NIE -ErrorAction SilentlyContinue)) 'value left behind'
+}
+Test-Case 'GUI job runspace stops on errors like the CLI' {
+    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $src 'UI\Gui.ps1'), [ref]$null, [ref]$null)
+    $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-WinWardenJobRunspace' }, $true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+    $savedG = $script:G; $script:G = @{}
+    try {
+        $rs = Get-WinWardenJobRunspace
+        $ps = [PowerShell]::Create(); $ps.Runspace = $rs
+        $eap = $ps.AddScript('$ErrorActionPreference').Invoke()
+        Assert-Equal 'Stop' "$eap" 'ErrorActionPreference in the job runspace'
+        $ps.Dispose(); $rs.Close()
+    } finally { $script:G = $savedG; Remove-Item function:Get-WinWardenJobRunspace -ErrorAction SilentlyContinue }
+}
+Test-Case 'hibernation: detection uses the default when HibernateEnabled is missing, undo puts the value back as it was' {
+    $saved = $script:WinWardenPowerKey; $script:WinWardenPowerKey = "$testKey\Power"
+    New-Item $script:WinWardenPowerKey -Force | Out-Null
+    try {
+        Set-ItemProperty $script:WinWardenPowerKey -Name HibernateEnabledDefault -Value 1 -Type DWord
+        Assert-Equal 'False' (Test-WinWardenHibernationOff) 'default 1, value missing: on'
+        Set-ItemProperty $script:WinWardenPowerKey -Name HibernateEnabledDefault -Value 0 -Type DWord
+        Assert-Equal 'True' (Test-WinWardenHibernationOff) 'default 0, value missing: off'
+        Set-ItemProperty $script:WinWardenPowerKey -Name HibernateEnabled -Value 0 -Type DWord   # as after 'powercfg /hibernate off'
+        Invoke-WithOverride 'powercfg.exe' { $global:LASTEXITCODE = 0 } {
+            Restore-WinWardenHibernation -Captured $null
+            Assert-True ($null -eq (Get-WinWardenHibernateSetting)) 'HibernateEnabled not removed'
+            Set-ItemProperty $script:WinWardenPowerKey -Name HibernateEnabled -Value 0 -Type DWord
+            Restore-WinWardenHibernation -Captured 1
+            Assert-Equal 1 (Get-WinWardenHibernateSetting) 'captured value not put back'
+            Remove-ItemProperty $script:WinWardenPowerKey -Name HibernateEnabledDefault
+            $threw = $false; try { Restore-WinWardenHibernation -Captured $null } catch { $threw = $true }
+            Assert-True $threw 'restored without knowing the previous state'
+        }
+    } finally { $script:WinWardenPowerKey = $saved; Remove-Item "$testKey\Power" -Recurse -Force -ErrorAction SilentlyContinue }
+}
+Test-Case 'firewall logging undo puts back the log size too (and old snapshots get the Windows default)' {
+    $script:fwSet = @()
+    $state = @{ Domain = @{ LogBlocked = 'True'; LogMaxSizeKilobytes = 16384 }; Private = @{ LogBlocked = 'True'; LogMaxSizeKilobytes = 16384 }; Public = @{ LogBlocked = 'True'; LogMaxSizeKilobytes = 16384 } }
+    $script:fwState = $state
+    Invoke-WithOverride 'Set-NetFirewallProfile' { param($Name, $LogBlocked, $LogMaxSizeKilobytes) $script:fwState[$Name] = @{ LogBlocked = $LogBlocked; LogMaxSizeKilobytes = $LogMaxSizeKilobytes } } {
+        Invoke-WithOverride 'Get-NetFirewallProfile' { param($Name) [pscustomobject]$script:fwState[$Name] } {
+            $cap = [pscustomobject]@{ LogBlocked = [pscustomobject]@{ Domain = 'False'; Private = 'True'; Public = 'False' }; LogMaxSizeKilobytes = [pscustomobject]@{ Domain = '4096'; Private = '8192'; Public = '4096' } }
+            Restore-WinWardenFirewallLogging -Captured $cap
+            Assert-Equal '8192' $script:fwState.Private.LogMaxSizeKilobytes 'captured size'
+            Assert-Equal 'True' $script:fwState.Private.LogBlocked 'captured LogBlocked'
+            Restore-WinWardenFirewallLogging -Captured ([pscustomobject]@{ Domain = 'False'; Private = 'False'; Public = 'False' })
+            Assert-Equal '4096' $script:fwState.Domain.LogMaxSizeKilobytes 'old snapshot: default size'
+        }
+    }
+}
+Test-Case 'DNS undo removes the empty NameServer value a reset leaves where none existed' {
+    $base = "$testKey\Dns"; New-Item "$base\v4" -Force | Out-Null; New-Item "$base\v6" -Force | Out-Null
+    Set-ItemProperty "$base\v4" -Name NameServer -Value ''; Set-ItemProperty "$base\v6" -Name NameServer -Value ''
+    # $script: because Restore-WinWardenDnsState has a local $nic that the fake Get-NetAdapter would see first.
+    $script:testNic = [pscustomobject]@{ ifIndex = 99; InterfaceGuid = '{TEST}'; Name = 'T' }
+    $state = [pscustomobject]@{ DohServers = @(); Adapters = @([pscustomobject]@{ Alias = 'T'; Index = 99; Guid = '{TEST}'; V4 = @(); V6 = @(); V4Exists = $true; V6Exists = $false }) }
+    Invoke-WithOverride 'Get-WinWardenNameServerKey' { param($InterfaceGuid, $Family) "HKCU:\Software\WinWarden-Test\Dns\$Family" } {
+        Invoke-WithOverride 'Get-NetAdapter' { $script:testNic } {
+            Invoke-WithOverride 'Set-DnsClientServerAddress' { } {
+                Invoke-WithOverride 'Get-WinWardenStaticDns' { param($InterfaceGuid, $Family) @() } {
+                    Restore-WinWardenDnsState -Action ([pscustomobject]@{ Type = 'Dns'; IPv4 = @('1.1.1.1') }) -State $state | Out-Null
+                }
+            }
+        }
+    }
+    Assert-True ((Get-Item "$base\v4").GetValueNames() -contains 'NameServer') 'existing (empty) v4 value removed'
+    Assert-True ((Get-Item "$base\v6").GetValueNames() -notcontains 'NameServer') 'empty v6 value left behind'
+    Remove-Item $base -Recurse -Force
+}
+Test-Case 'an Exec test that cannot tell (returns $null) is Unknown, not "not applied"' {
+    Assert-True ($null -eq (Test-WinWardenExecApplied -Action ([pscustomobject]@{ Type = 'Exec'; Test = '$null' }))) 'null test cast to false'
+    Assert-Equal 'False' (Test-WinWardenExecApplied -Action ([pscustomobject]@{ Type = 'Exec'; Test = '1 -eq 2' })) 'false test'
+    Assert-Equal 'True' (Test-WinWardenExecApplied -Action ([pscustomobject]@{ Type = 'Exec'; Test = '1 -eq 1' })) 'true test'
+}
+Test-Case 'metered Wi-Fi undo removes the data usage setting netsh leaves behind when none existed' {
+    $base = "$testKey\Dusm"
+    $script:wlanSet = @()
+    Invoke-WithOverride 'Get-WinWardenWlanConnection' { [pscustomobject]@{ Profile = 'Home'; Cost = 'Unrestricted'; AdapterId = 'AAAA' } } {
+        Invoke-WithOverride 'Get-WinWardenWlanCostKey' { param($Connection) "HKCU:\Software\WinWarden-Test\Dusm\{AAAA}\Home" } {
+            Invoke-WithOverride 'Set-WinWardenWlanCost' { param($Cost) $script:wlanSet += $Cost; New-Item 'HKCU:\Software\WinWarden-Test\Dusm\{AAAA}\Home' -Force | Out-Null; Set-ItemProperty 'HKCU:\Software\WinWarden-Test\Dusm\{AAAA}\Home' -Name UserCost -Value 0 -Type DWord } {
+                New-Item $base -Force | Out-Null
+                $cap = Get-WinWardenWlanCostState
+                Assert-True (-not $cap.KeyExisted) 'key reported as existing'
+                Restore-WinWardenWlanCost -Captured $cap
+                Assert-Equal 'Default' ($script:wlanSet -join ',') 'cost set'
+                Assert-True (-not (Test-Path "$base\{AAAA}")) 'keys created by netsh left behind'
+                # An old snapshot (cost name only) still works.
+                Restore-WinWardenWlanCost -Captured 'Unrestricted'
+                Assert-Equal 'Default,Default' ($script:wlanSet -join ',') 'old snapshot'
+            }
+        }
+    }
+    Remove-Item $base -Recurse -Force -ErrorAction SilentlyContinue
+}
+Test-Case 'adapter power saving fails clearly when no adapter offers the option' {
+    $threw = $false
+    Invoke-WithOverride 'Get-WinWardenAdapterPowerDevices' { @() } { try { Set-WinWardenAdapterPowerSaving -Enable $false } catch { $script:threwPm = $true } }
+    Assert-True $script:threwPm 'reported success with nothing to change'; $script:threwPm = $false
+}
+Test-Case 'adapter power saving changes only the Device Manager option and undoes only what it turned off' {
+    $script:pm = @{ 'PCI\A_0' = $true; 'PCI\B_0' = $false }
+    $mk = { foreach ($k in $script:pm.Keys) { [pscustomobject]@{ InstanceName = $k; Adapter = $k; Enable = $script:pm[$k]; Cim = [pscustomobject]@{ InstanceName = $k } } } }
+    Invoke-WithOverride 'Get-WinWardenAdapterPowerDevices' $mk {
+        Invoke-WithOverride 'Set-CimInstance' { param($InputObject, $Property) $script:pm[$InputObject.InstanceName] = [bool]$Property.Enable } {
+            Invoke-WithOverride 'Get-CimInstance' { foreach ($k in $script:pm.Keys) { [pscustomobject]@{ InstanceName = $k; Enable = $script:pm[$k] } } } {
+                $cap = @(Get-WinWardenAdapterPowerDevices | Where-Object { $_.Enable } | ForEach-Object { $_.InstanceName })
+                Set-WinWardenAdapterPowerSaving -Enable $false
+                Assert-True (-not $script:pm['PCI\A_0']) 'A not turned off'
+                $script:pm['PCI\B_0'] = $false
+                Set-WinWardenAdapterPowerSaving -Enable $true -Previous $cap
+                Assert-True $script:pm['PCI\A_0'] 'A not turned on again'
+                Assert-True (-not $script:pm['PCI\B_0']) 'B turned on although it was off before'
+            }
+        }
     }
 }
 

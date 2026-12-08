@@ -28,14 +28,27 @@ function Invoke-WinWardenCode {
 function Get-WinWardenExecState {
     param([Parameter(Mandatory)]$Action, [string]$UserRoot)
     $captured = $null
-    if ($Action.Capture) { try { $captured = Invoke-WinWardenCode -Code $Action.Capture 2>$null } catch { $captured = $null } }
+    if ($Action.Capture) {
+        # A failed capture leaves Undo to use the Revert code's own defaults: logged, because the undo is then
+        # "back to Windows default" rather than "back to what it was".
+        try { $captured = Invoke-WinWardenCode -Code $Action.Capture 2>$null }
+        catch {
+            $captured = $null
+            $label = if ($Action.Label) { $Action.Label } else { 'command' }
+            Write-WinWardenLog -Component 'Exec' -Level WARN -Message "$label : could not read the current value before the change ($($_.Exception.Message)); Undo will use the default."
+        }
+    }
     [pscustomobject]@{ Applied = (Test-WinWardenExecApplied -Action $Action); Captured = $captured }
 }
 function Test-WinWardenExecApplied {
     param([Parameter(Mandatory)]$Action, [string]$UserRoot)
     if (-not $Action.Test) { return $null }
     # Errors from status checks (e.g. DISM without elevation) mean "unknown", not a failure worth reporting.
-    try { return [bool](Invoke-WinWardenCode -Code $Action.Test 2>$null) } catch { return $null }
+    # A Test that returns $null means "cannot tell here" (not connected to Wi-Fi, no such adapter): kept as $null
+    # (status Unknown) instead of being cast to $false, which reported "not applied" after a successful apply.
+    try { $r = Invoke-WinWardenCode -Code $Action.Test 2>$null } catch { return $null }
+    if ($null -eq $r) { return $null }
+    return [bool]$r
 }
 function Invoke-WinWardenExecApply { param([Parameter(Mandatory)]$Action, [string]$UserRoot) Invoke-WinWardenCode -Code $Action.Apply | Out-Null }
 function Restore-WinWardenExecState {
@@ -98,8 +111,9 @@ function Get-WinWardenAppxProvisioned {
 
 function Remove-WinWardenAppxPackages {
     <# Removes packages for all users and (optionally) their provisioned copies so new users do not get them. #>
-    param([string[]]$Names, [switch]$Provisioned)
+    param([string[]]$Names, [switch]$Provisioned, [switch]$ThrowOnError)
     $removed = New-Object System.Collections.Generic.List[string]
+    $failed = New-Object System.Collections.Generic.List[string]
     foreach ($p in Get-WinWardenAppxInstalled -Names $Names) {
         if ($p.NonRemovable) { Write-WinWardenLog -Component 'Appx' -Level WARN -Message "$($p.Name) is marked non-removable - skipped."; continue }
         $full = $p.PackageFullName -replace "'", "''"
@@ -109,6 +123,7 @@ function Remove-WinWardenAppxPackages {
             Write-WinWardenLog -Component 'Appx' -Level OK -Message "Removed $($p.Name)"
         } catch {
             Write-WinWardenLog -Component 'Appx' -Level ERROR -Message "Failed to remove $($p.Name): $($_.Exception.Message)"
+            $failed.Add($p.Name)
         }
     }
     if ($Provisioned) {
@@ -122,6 +137,7 @@ function Remove-WinWardenAppxPackages {
             }
         }
     }
+    if ($ThrowOnError -and $failed.Count) { throw "Could not remove: $(@($failed | Select-Object -Unique) -join ', ')" }
     return @($removed | Select-Object -Unique)
 }
 
@@ -135,12 +151,14 @@ function Test-WinWardenAppxRemoveApplied {
 }
 function Invoke-WinWardenAppxRemoveApply {
     param([Parameter(Mandatory)]$Action, [string]$UserRoot)
-    Remove-WinWardenAppxPackages -Names @($Action.Packages) -Provisioned:([bool]$Action.Provisioned) | Out-Null
+    # A package that could not be removed fails the item, so the result never reports a removal that did not happen.
+    Remove-WinWardenAppxPackages -Names @($Action.Packages) -Provisioned:([bool]$Action.Provisioned) -ThrowOnError | Out-Null
 }
 function Restore-WinWardenAppxRemoveState {
     param([Parameter(Mandatory)]$Action, [Parameter(Mandatory)]$State, [string]$UserRoot)
     if (@($State.Installed).Count -gt 0) {
         Write-WinWardenLog -Component 'Appx' -Level WARN -Message ("App removal cannot be undone automatically. Reinstall from the Microsoft Store: " + (@($State.Installed) -join ', '))
+        return 'NotReverted'
     }
 }
 function Get-WinWardenAppxRemoveDescription { param($Action) @{ Target = "Apps: $(@($Action.Packages) -join ', ')"; New = 'removed' } }

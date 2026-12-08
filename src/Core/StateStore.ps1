@@ -80,7 +80,8 @@ function Get-WinWardenSessions {
             catch { Write-WinWardenLog -Component 'History' -Level WARN -Message "Session $($d.Name) is unreadable and was skipped: $($_.Exception.Message)" }
         }
     }
-    return @($out | Sort-Object Created -Descending)
+    # By time, not by text: PowerShell 7 reads Created as a DateTime and 5.1 as a string, and offsets differ.
+    return @($out | Sort-Object { try { [datetime]$_.Created } catch { [datetime]::MinValue } } -Descending)
 }
 
 function Get-WinWardenSession {
@@ -109,6 +110,20 @@ function Set-WinWardenSessionItemsUndone {
     Save-WinWardenJson -InputObject $h -Path $f
 }
 
+function Add-WinWardenSessionRestoredEntries {
+    <#
+        Remembers snapshot entries (see Get-WinWardenSnapshotEntryId) already restored for items whose undo is not
+        complete yet, so a retry only repeats the steps that failed: an Exec 'Revert' is not always safe to run twice.
+    #>
+    param([Parameter(Mandatory)][string]$Id, [string[]]$Keys)
+    if (-not @($Keys | Where-Object { $_ }).Count) { return }
+    $f = Join-Path (Join-Path (Get-WinWardenDataPath -Child Sessions) $Id) 'session.json'
+    $m = Read-WinWardenJson -Path $f
+    $h = [ordered]@{}; foreach ($p in $m.PSObject.Properties) { $h[$p.Name] = $p.Value }
+    $h.RestoredEntries = @(@($m.RestoredEntries) + $Keys | Where-Object { $_ } | Select-Object -Unique)
+    Save-WinWardenJson -InputObject $h -Path $f
+}
+
 function Find-WinWardenSnapshotForItem {
     <# Latest Apply session whose snapshot holds this item and where it was not undone yet. #>
     param([Parameter(Mandatory)][string]$ItemId)
@@ -132,7 +147,14 @@ function New-WinWardenRestorePoint {
     # Remember the administrator's own value (if any) so it is put back afterwards, not deleted.
     $prev = (Get-ItemProperty -Path $srKey -Name SystemRestorePointCreationFrequency -ErrorAction SilentlyContinue).SystemRestorePointCreationFrequency
     try {
-        Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue
+        # System Protection is on when the SPP client list names at least one volume. Read-only probe: an
+        # unreadable list counts as "off", which only means Enable-ComputerRestore runs (harmless when on).
+        $spp = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SPP\Clients' -ErrorAction SilentlyContinue).'{09F7EDC5-294E-4180-AF6A-FB0E6A0E9513}'
+        if (-not @($spp | Where-Object { $_ }).Count) {
+            Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction Stop
+            # A visible change to the user's system: say so, it is not undone by WinWarden.
+            Write-WinWardenLog -Component 'Safety' -Level WARN -Message "System Protection was off for $env:SystemDrive and was turned on to create the restore point. It stays on (System Properties > System Protection to change it); restore points use disk space."
+        }
         New-ItemProperty -Path $srKey -Name SystemRestorePointCreationFrequency -PropertyType DWord -Value 0 -Force | Out-Null
         $r = Invoke-CimMethod -Namespace root/default -ClassName SystemRestore -MethodName CreateRestorePoint `
             -Arguments @{ Description = $Description; RestorePointType = [uint32]12; EventType = [uint32]100 } -ErrorAction Stop
@@ -143,8 +165,14 @@ function New-WinWardenRestorePoint {
         Write-WinWardenLog -Component 'Safety' -Level WARN -Message "Restore point could not be created: $($_.Exception.Message)"
         return $false
     } finally {
-        if ($null -ne $prev) { Set-ItemProperty -Path $srKey -Name SystemRestorePointCreationFrequency -Value $prev -Type DWord -ErrorAction SilentlyContinue }
-        else { Remove-ItemProperty -Path $srKey -Name SystemRestorePointCreationFrequency -ErrorAction SilentlyContinue }
+        try {
+            if ($null -ne $prev) { Set-ItemProperty -Path $srKey -Name SystemRestorePointCreationFrequency -Value $prev -Type DWord -ErrorAction Stop }
+            elseif ($null -ne (Get-ItemProperty -Path $srKey -Name SystemRestorePointCreationFrequency -ErrorAction SilentlyContinue)) {
+                Remove-ItemProperty -Path $srKey -Name SystemRestorePointCreationFrequency -ErrorAction Stop
+            }
+        } catch {
+            Write-WinWardenLog -Component 'Safety' -Level WARN -Message "Could not put SystemRestorePointCreationFrequency back ($($_.Exception.Message)); restore points may be created more often than once a day."
+        }
     }
 }
 

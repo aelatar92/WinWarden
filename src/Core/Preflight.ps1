@@ -11,6 +11,9 @@ function Test-WinWardenPendingReboot {
         'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
     )
     foreach ($k in $keys) { if (Test-Path $k) { return $true } }
+    # Files Windows will replace at the next start (updates, installers). Read-only probe: unreadable = none.
+    $pfro = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations
+    if (@($pfro | Where-Object { $_ }).Count) { return $true }
     return $false
 }
 

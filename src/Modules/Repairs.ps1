@@ -17,11 +17,27 @@ function Invoke-WinWardenNative {
     return (@($out) -join "`n") -replace "`0", ''
 }
 
+function Assert-WinWardenRepairUser {
+    <#
+        Per-user repairs work on the signed-in user's settings. Nobody signed in (session 0, remoting) means there is
+        no user to repair; -NoOtherAccount refuses an elevated run under another administrator account, for repairs
+        that start the user's own programs (never started on behalf of another user).
+    #>
+    param([switch]$NoOtherAccount)
+    $u = Get-WinWardenSignedInUser
+    if (-not $u.Interactive) { throw 'This repair changes the signed-in user''s settings, and nobody is signed in to this session.' }
+    if ($NoOtherAccount -and $u.Other) { throw "This repair must run in $($u.UserName)'s own account: WinWarden is running as another administrator." }
+    return $u
+}
+
 #region Apps ------------------------------------------------------------------------------------
 function Invoke-WinWardenRepair_RemoveOneDrive {
     param($Item)
+    # OneDrive is installed per user: its uninstaller must run as that user, never for them from another account.
+    Assert-WinWardenRepairUser -NoOtherAccount | Out-Null
+    # Read-only probe / best effort: OneDrive not running is fine; a process that will not stop makes the uninstaller fail loudly.
     Get-Process OneDrive -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-    $uninst = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OneDriveSetup.exe' -ErrorAction SilentlyContinue).UninstallString
+    $uninst = (Get-ItemProperty -LiteralPath (Get-WinWardenUserRegistryPath -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OneDriveSetup.exe') -ErrorAction SilentlyContinue).UninstallString
     if ($uninst -and $uninst -match '^"?([^"]+\.exe)"?\s*(.*)$') {
         Invoke-WinWardenNative -FilePath $Matches[1] -Arguments ($Matches[2] -split '\s+' | Where-Object { $_ }) | Out-Null
     } else {
@@ -32,7 +48,10 @@ function Invoke-WinWardenRepair_RemoveOneDrive {
     # Stop the installer from running for new users.
     try {
         $root = Mount-WinWardenHive -Name 'Default' -DatFile (Join-Path $env:SystemDrive 'Users\Default\NTUSER.DAT')
-        Remove-ItemProperty -LiteralPath "Registry::$root\Software\Microsoft\Windows\CurrentVersion\Run" -Name 'OneDriveSetup' -ErrorAction SilentlyContinue
+        $run = "Registry::$root\Software\Microsoft\Windows\CurrentVersion\Run"
+        if ($null -ne (Get-ItemProperty -LiteralPath $run -Name 'OneDriveSetup' -ErrorAction SilentlyContinue)) {   # read-only probe
+            Remove-ItemProperty -LiteralPath $run -Name 'OneDriveSetup' -ErrorAction Stop
+        }
     } finally { Dismount-WinWardenHives }
     return 'OneDrive uninstalled. Your OneDrive folder and its local files were kept.'
 }
@@ -218,9 +237,15 @@ function Invoke-WinWardenRepair_RestartNetServices {
 
 function Invoke-WinWardenRepair_ResetProxy {
     param($Item)
-    $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
-    Set-ItemProperty -Path $k -Name ProxyEnable -Value 0 -Type DWord
-    Remove-ItemProperty -Path $k -Name ProxyServer, AutoConfigURL -ErrorAction SilentlyContinue
+    Assert-WinWardenRepairUser | Out-Null
+    $k = Get-WinWardenUserRegistryPath -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+    # Not undoable: the old proxy values are written to the log so they can be set again by hand.
+    $old = Get-ItemProperty -LiteralPath $k -ErrorAction SilentlyContinue   # read-only probe
+    if ($old) { Write-WinWardenLog -Component 'Repair' -Message "Proxy before reset: ProxyEnable=$($old.ProxyEnable) ProxyServer=$($old.ProxyServer) AutoConfigURL=$($old.AutoConfigURL)" }
+    Set-ItemProperty -LiteralPath $k -Name ProxyEnable -Value 0 -Type DWord -ErrorAction Stop
+    foreach ($n in 'ProxyServer', 'AutoConfigURL') {
+        if ($old -and $null -ne $old.$n) { Remove-ItemProperty -LiteralPath $k -Name $n -ErrorAction Stop }
+    }
     Invoke-WinWardenNative -FilePath 'netsh.exe' -Arguments 'winhttp', 'reset', 'proxy' | Out-Null
     return 'User and system proxy reset to direct connection.'
 }
@@ -235,30 +260,38 @@ function Invoke-WinWardenRepair_FixNcsi {
     }
     foreach ($n in $vals.Keys) {
         $type = if ($vals[$n] -is [int]) { 'DWord' } else { 'String' }
-        Set-ItemProperty -Path $k -Name $n -Value $vals[$n] -Type $type
+        Set-ItemProperty -Path $k -Name $n -Value $vals[$n] -Type $type -ErrorAction Stop
     }
-    Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\NetworkConnectivityStatusIndicator' -Name NoActiveProbe -ErrorAction SilentlyContinue
-    Restart-Service NlaSvc -Force -ErrorAction SilentlyContinue
+    $pol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\NetworkConnectivityStatusIndicator'
+    if ($null -ne (Get-ItemProperty -Path $pol -Name NoActiveProbe -ErrorAction SilentlyContinue)) {   # read-only probe
+        Remove-ItemProperty -Path $pol -Name NoActiveProbe -ErrorAction Stop
+    }
+    # The settings are already written; a service that does not restart picks them up at the next start.
+    try { Restart-Service NlaSvc -Force -ErrorAction Stop }
+    catch { Write-WinWardenLog -Component 'Repair' -Level WARN -Message "Network Location Awareness did not restart ($($_.Exception.Message)); the fix applies after a restart." }
     return 'Connectivity check settings restored.'
 }
 
 function Invoke-WinWardenRepair_FixDiscovery {
     param($Item)
     foreach ($s in 'FDResPub', 'fdPHost', 'SSDPSRV', 'upnphost') {
-        if (Get-Service $s -ErrorAction SilentlyContinue) {
-            Set-Service -Name $s -StartupType $(if ($s -eq 'FDResPub') { 'Automatic' } else { 'Manual' }) -ErrorAction SilentlyContinue
-            Start-Service -Name $s -ErrorAction SilentlyContinue
+        if (Get-Service $s -ErrorAction SilentlyContinue) {   # read-only probe: absent on some editions
+            $was = (Get-WinWardenServiceState -Action ([pscustomobject]@{ Name = $s })).StartupType
+            Write-WinWardenLog -Component 'Repair' -Message "Service $s startup type before the change: $was"
+            Set-Service -Name $s -StartupType $(if ($s -eq 'FDResPub') { 'Automatic' } else { 'Manual' }) -ErrorAction Stop
+            try { Start-Service -Name $s -ErrorAction Stop }
+            catch { Write-WinWardenLog -Component 'Repair' -Level WARN -Message "Service $s did not start: $($_.Exception.Message)" }
         }
     }
     # '@FirewallAPI.dll,-32752' is the language-independent id of the "Network Discovery" rule group.
-    Get-NetFirewallRule -Group '@FirewallAPI.dll,-32752' -ErrorAction SilentlyContinue | Where-Object { $_.Profile -match 'Private' } | Enable-NetFirewallRule
+    Get-NetFirewallRule -Group '@FirewallAPI.dll,-32752' -ErrorAction Stop | Where-Object { $_.Profile -match 'Private' } | Enable-NetFirewallRule -ErrorAction Stop
     return 'Network discovery enabled for private networks.'
 }
 
 function Invoke-WinWardenRepair_TimeSync {
     param($Item)
-    Set-Service w32time -StartupType Manual -ErrorAction SilentlyContinue
-    Start-Service w32time -ErrorAction SilentlyContinue
+    Set-Service w32time -StartupType Manual -ErrorAction Stop
+    Start-Service w32time -ErrorAction Stop
     # Keep a record of the configuration being replaced (w32tm /query output, written to the log).
     try { Write-WinWardenLog -Component 'Repair' -Message ("Windows Time configuration before the change:`n" + ((& w32tm.exe /query /configuration 2>&1 | Select-Object -First 60) -join "`n")) } catch { }
     if ((Get-WinWardenEnvironment).PartOfDomain) {
@@ -312,47 +345,74 @@ function Invoke-WinWardenRepair_RestoreNetworkBackup {
     } else { $pick = @($all[0]) }
     $dir = Get-Item -LiteralPath $pick[0].Path
     $cfg = Read-WinWardenJson -Path (Join-Path $dir.FullName 'network.json')
+    # Every step is tried; failures are collected and reported together, never dropped.
+    $errors = New-Object System.Collections.Generic.List[string]
+    $step = { param($What, [scriptblock]$Do) try { & $Do } catch { $errors.Add("$What : $($_.Exception.Message)"); Write-WinWardenLog -Component 'Repair' -Level ERROR -Message "$What : $($_.Exception.Message)" } }
     foreach ($a in @($cfg.Adapters)) {
         $now = Get-NetAdapter -Physical | Where-Object { $_.InterfaceGuid -eq $a.Guid -or $_.MacAddress -eq $a.Mac } | Select-Object -First 1
         if (-not $now) { Write-WinWardenLog -Component 'Repair' -Level WARN -Message "Adapter '$($a.Name)' not present - skipped."; continue }
+        $idx = $now.ifIndex
         if ($a.Dhcp -eq 'Disabled' -and @($a.StaticIPv4).Count) {
-            Set-NetIPInterface -InterfaceIndex $now.ifIndex -Dhcp Disabled -ErrorAction SilentlyContinue
-            Get-NetIPAddress -InterfaceIndex $now.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
-            $gw = @($a.Gateway) | Select-Object -First 1
-            foreach ($ip in @($a.StaticIPv4)) {
-                $p = @{ InterfaceIndex = $now.ifIndex; IPAddress = $ip.IPAddress; PrefixLength = $ip.PrefixLength; ErrorAction = 'SilentlyContinue' }
-                if ($gw) { $p.DefaultGateway = $gw; $gw = $null }
-                New-NetIPAddress @p | Out-Null
+            & $step "Static IPv4 on '$($a.Name)'" {
+                Set-NetIPInterface -InterfaceIndex $idx -Dhcp Disabled -ErrorAction Stop
+                # Read-only probe: an adapter without IPv4 addresses has nothing to remove.
+                $cur = @(Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue)
+                if ($cur.Count) { $cur | Remove-NetIPAddress -Confirm:$false -ErrorAction Stop }
+                $gw = @($a.Gateway) | Select-Object -First 1
+                foreach ($ip in @($a.StaticIPv4)) {
+                    $p = @{ InterfaceIndex = $idx; IPAddress = $ip.IPAddress; PrefixLength = $ip.PrefixLength; ErrorAction = 'Stop' }
+                    if ($gw) { $p.DefaultGateway = $gw; $gw = $null }
+                    New-NetIPAddress @p | Out-Null
+                }
             }
         }
         elseif ($a.Dhcp -eq 'Enabled') {
             # The adapter used DHCP when the backup was taken: drop static addresses set since then.
-            $ipif = Get-NetIPInterface -InterfaceIndex $now.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
+            $ipif = Get-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue   # read-only probe
             if ($ipif -and $ipif.Dhcp -eq 'Disabled') {
-                Get-NetIPAddress -InterfaceIndex $now.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
-                Get-NetRoute -InterfaceIndex $now.ifIndex -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
-                Set-NetIPInterface -InterfaceIndex $now.ifIndex -Dhcp Enabled -ErrorAction SilentlyContinue
+                & $step "DHCP on '$($a.Name)'" {
+                    $cur = @(Get-NetIPAddress -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue)   # read-only probe
+                    if ($cur.Count) { $cur | Remove-NetIPAddress -Confirm:$false -ErrorAction Stop }
+                    $routes = @(Get-NetRoute -InterfaceIndex $idx -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue)   # read-only probe
+                    if ($routes.Count) { $routes | Remove-NetRoute -Confirm:$false -ErrorAction Stop }
+                    Set-NetIPInterface -InterfaceIndex $idx -Dhcp Enabled -ErrorAction Stop
+                }
             }
         }
         # DnsV4/DnsV6 only hold static servers: none means the adapter got DNS automatically (DHCP).
-        $dns = @($a.DnsV4) + @($a.DnsV6) | Where-Object { $_ }
-        if ($dns) { Set-DnsClientServerAddress -InterfaceIndex $now.ifIndex -ServerAddresses $dns }
-        else { Set-DnsClientServerAddress -InterfaceIndex $now.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue }
+        $dns = @(@($a.DnsV4) + @($a.DnsV6) | Where-Object { $_ })
+        & $step "DNS on '$($a.Name)'" {
+            if ($dns.Count) { Set-DnsClientServerAddress -InterfaceIndex $idx -ServerAddresses $dns -ErrorAction Stop }
+            else { Set-DnsClientServerAddress -InterfaceIndex $idx -ResetServerAddresses -ErrorAction Stop }
+        }
     }
     # Each Wi-Fi profile goes back with the scope it had: all users, or only the user running the restore.
     # Backups made before 1.1.2 did not record the scope; those profiles are added for all users as before.
+    # Backups from 1.1.4 on hold DPAPI-encrypted files (.xml.dpapi); each is decrypted only for the import.
     $allUser = if ($cfg.PSObject.Properties['AllUserWifiProfiles']) { @($cfg.AllUserWifiProfiles) } else { $null }
-    foreach ($x in Get-ChildItem (Join-Path $dir.FullName 'wifi') -Filter *.xml -ErrorAction SilentlyContinue) {
-        $scope = 'all'
-        if ($null -ne $allUser) {
-            $name = try { [string]([xml](Get-Content -LiteralPath $x.FullName -Raw -Encoding UTF8)).WLANProfile.name } catch { '' }
-            if ($name -and $name -notin $allUser) { $scope = 'current' }
+    $wifiFiles = @(Get-ChildItem -LiteralPath (Join-Path $dir.FullName 'wifi') -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.xml(\.dpapi)?$' })   # no folder = no profiles
+    foreach ($x in $wifiFiles) {
+        $clear = $null
+        & $step "Wi-Fi profile $($x.Name)" {
+            $file = $x.FullName
+            if ($x.Name -like '*.dpapi') { $clear = Unprotect-WinWardenWifiFile -Path $x.FullName; $file = $clear }
+            try {
+                $scope = 'all'
+                if ($null -ne $allUser) {
+                    $name = try { [string]([xml](Get-Content -LiteralPath $file -Raw -Encoding UTF8)).WLANProfile.name } catch { '' }
+                    if ($name -and $name -notin $allUser) { $scope = 'current' }
+                }
+                $out = & netsh.exe wlan add profile filename="$file" user=$scope 2>&1
+                if ($LASTEXITCODE -ne 0) { throw "netsh exit code $LASTEXITCODE : $((@($out) | Select-Object -Last 1))" }
+                Write-WinWardenLog -Component 'Repair' -Level DEBUG -Message "Wi-Fi profile $($x.Name) restored (user=$scope)."
+            } finally {
+                if ($clear -and (Test-Path -LiteralPath $clear)) { Remove-Item -LiteralPath $clear -Force -ErrorAction Stop }
+            }
         }
-        & netsh.exe wlan add profile filename="$($x.FullName)" user=$scope 2>&1 | Out-Null
-        Write-WinWardenLog -Component 'Repair' -Level DEBUG -Message "Wi-Fi profile $($x.BaseName) restored (user=$scope)."
     }
     $fw = Join-Path $dir.FullName 'firewall.wfw'
-    if (Test-Path $fw) { Invoke-WinWardenNative -FilePath 'netsh.exe' -Arguments 'advfirewall', 'import', $fw | Out-Null }
+    if (Test-Path $fw) { & $step 'Firewall policy' { Invoke-WinWardenNative -FilePath 'netsh.exe' -Arguments 'advfirewall', 'import', $fw | Out-Null } }
+    if ($errors.Count) { throw "Restored from $($dir.Name) with $($errors.Count) error(s): $($errors -join ' | ')" }
     return "Restored network settings from $($dir.Name)."
 }
 

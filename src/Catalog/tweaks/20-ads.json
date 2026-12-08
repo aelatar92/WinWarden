@@ -9,36 +9,39 @@
       "Id": "Ads.StartSettingsSuggestions", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Start & Settings",
       "Title": "Disable suggestions in Start and Settings",
       "Description": "Removes suggested apps, tips, 'recommended' promotions and suggested notifications from Start, Settings and the notification center.",
+      "Warnings": ["Start, Settings and notifications no longer show suggestions, including tips about new Windows features."],
       "Actions": [
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SystemPaneSuggestionsEnabled", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-338388Enabled", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-338389Enabled", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-338393Enabled", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-353694Enabled", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-353696Enabled", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-353698Enabled", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SoftLandingEnabled", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "Start_IrisRecommendations", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.Suggested", "Name": "Enabled", "Value": 0 }
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SystemPaneSuggestionsEnabled", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-338388Enabled", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-338389Enabled", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-338393Enabled", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-353694Enabled", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-353696Enabled", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-353698Enabled", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SoftLandingEnabled", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "Start_IrisRecommendations", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.Suggested", "Name": "Enabled", "Value": 0, "Default": { "Delete": true } }
       ]
     },
     {
       "Id": "Ads.WelcomeExperience", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Start & Settings",
       "Title": "Disable welcome experience & setup nags",
       "Description": "Stops the 'Windows welcome experience' after updates and the 'Let's finish setting up your device' screens.",
+      "Warnings": ["After feature updates Windows no longer shows the 'finish setting up' screens, so new settings are not explained."],
       "Actions": [
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-310093Enabled", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement", "Name": "ScoobeSystemSettingEnabled", "Value": 0 }
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-310093Enabled", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement", "Name": "ScoobeSystemSettingEnabled", "Value": 0, "Default": { "Delete": true } }
       ]
     },
     {
       "Id": "Ads.SilentAppInstalls", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Start & Settings",
       "Title": "Block automatic install of suggested apps",
       "Description": "Prevents Windows from silently installing promoted apps and games (Candy Crush style) and pre-installed OEM offers.",
+      "Warnings": ["Apps that are already installed stay; only new automatic installs of suggested apps are blocked.", "Some OEM apps the PC maker would add later are no longer installed."],
       "Actions": [
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SilentInstalledAppsEnabled", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "PreInstalledAppsEnabled", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "OemPreInstalledAppsEnabled", "Value": 0 },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SilentInstalledAppsEnabled", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "PreInstalledAppsEnabled", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "OemPreInstalledAppsEnabled", "Value": 0, "Default": { "Delete": true } },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent", "Name": "DisableWindowsConsumerFeatures", "Value": 1 }
       ]
     },
@@ -46,10 +49,11 @@
       "Id": "Ads.AccountNotifications", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Start & Settings",
       "Title": "Disable Microsoft account and 365 promotions",
       "Description": "Removes account notifications in Start and Settings and the Microsoft 365 / OneDrive storage promotions on the Settings home page.",
+      "Warnings": ["Start and Settings no longer remind you about your Microsoft account, including reminders to verify it or finish backup setup."],
       "MinBuild": 22000,
       "Actions": [
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\SystemSettings\\AccountNotifications", "Name": "EnableAccountNotifications", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "Start_AccountNotifications", "Value": 0 },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\SystemSettings\\AccountNotifications", "Name": "EnableAccountNotifications", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "Start_AccountNotifications", "Value": 0, "Default": { "Delete": true } },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent", "Name": "DisableConsumerAccountStateContent", "Value": 1 }
       ]
     },
@@ -57,6 +61,7 @@
       "Id": "Ads.PhoneLinkStart", "Kind": "Tweak", "Risk": "Safe", "Recommended": false, "Group": "Start & Settings",
       "Title": "Hide Phone Link panel in Start",
       "Description": "Removes the mobile device companion panel next to the Start menu.",
+      "Warnings": ["Only the Phone Link panel in Start is hidden; the Phone Link app keeps working."],
       "MinBuild": 22621,
       "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start\\Companions\\Microsoft.YourPhone_8wekyb3d8bbwe", "Name": "IsEnabled", "Value": 0, "Default": { "Delete": true } } ]
     },
@@ -64,6 +69,7 @@
       "Id": "Ads.Widgets", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Start & Settings",
       "Title": "Disable Widgets / News and interests",
       "Description": "Turns off the Widgets board (Windows 11) or News and interests (Windows 10) and its MSN news feed.",
+      "Warnings": ["The Widgets board and the weather button on the taskbar are removed for all users of this PC.", "Some Windows 11 builds refuse changes to these two policy values even for administrators; WinWarden then reports the item as failed and changes nothing."],
       "RestartExplorer": true,
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Dsh", "Name": "AllowNewsAndInterests", "Value": 0 },
@@ -74,21 +80,24 @@
       "Id": "Ads.LockScreenTips", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Lock screen",
       "Title": "Disable lock screen tips and fun facts",
       "Description": "Removes tips, tricks and promotional overlays on the lock screen.",
+      "Warnings": ["The lock screen shows only the picture, without tips or facts."],
       "Actions": [
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "RotatingLockScreenOverlayEnabled", "Value": 0 },
-        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-338387Enabled", "Value": 0 }
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "RotatingLockScreenOverlayEnabled", "Value": 0, "Default": { "Delete": true } },
+        { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "Name": "SubscribedContent-338387Enabled", "Value": 0, "Default": { "Delete": true } }
       ]
     },
     {
       "Id": "Ads.OneDriveExplorerAds", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Explorer & Search",
       "Title": "Disable sync provider ads in File Explorer",
       "Description": "Stops OneDrive / Microsoft 365 promotional banners inside File Explorer.",
+      "Warnings": ["File Explorer no longer shows notifications from sync providers, including some OneDrive tips."],
       "Actions": [ { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "Name": "ShowSyncProviderNotifications", "Value": 0, "Default": { "Value": 1 } } ]
     },
     {
       "Id": "Ads.BingSearch", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Explorer & Search",
       "Title": "Disable Bing web results in Windows Search",
       "Description": "Start / taskbar search only searches this PC; your queries are no longer sent to Bing.",
+      "Warnings": ["Windows Search finds only apps, settings and local files; web results and search suggestions disappear.", "File Explorer's search box no longer suggests recent searches."],
       "Actions": [
         { "Type": "Registry", "Path": "HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer", "Name": "DisableSearchBoxSuggestions", "Value": 1 },
         { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search", "Name": "BingSearchEnabled", "Value": 0, "Default": { "Delete": true } },
@@ -100,6 +109,7 @@
       "Id": "Ads.SearchHighlights", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Explorer & Search",
       "Title": "Disable search highlights",
       "Description": "Removes trending searches, daily illustrations and online content from the search box and search home.",
+      "Warnings": ["The search box and search home no longer show daily illustrations and trending searches."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search", "Name": "EnableDynamicContentInWSB", "Value": 0 },
         { "Type": "Registry", "Path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings", "Name": "IsDynamicSearchBoxEnabled", "Value": 0, "Default": { "Value": 1 } }
@@ -109,6 +119,7 @@
       "Id": "Ads.EdgeAds", "Kind": "Tweak", "Risk": "Safe", "Recommended": true, "Group": "Edge",
       "Title": "Edge: disable ads, shopping and recommendations",
       "Description": "Removes the news feed on new tabs, shopping assistant, Rewards, Wallet donations, first-run promos and 'set as default browser' nags in Microsoft Edge.",
+      "Warnings": ["Edge shows 'Your browser is managed by your organization'. The new tab page has no news feed or default top sites; shopping coupons and Rewards are hidden."],
       "Actions": [
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "Name": "NewTabPageContentEnabled", "Value": 0 },
         { "Type": "Registry", "Path": "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge", "Name": "NewTabPageHideDefaultTopSites", "Value": 1 },

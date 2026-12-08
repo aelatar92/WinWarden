@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased (1.1.4) - undo integrity and the signed-in user
+
+Fixes for the three critical findings of the 2026-12-04 audit. Risk impact: none of these change what a tweak sets;
+they change what WinWarden reports and where per-user settings are written.
+
+Verified in Windows Sandbox (Windows 11, Windows PowerShell 5.1, elevated):
+- The full test suite passed (90/90).
+- The Balanced profile was applied from the CLI, and `-UndoAll` brought back the exact starting state (0 items differ).
+- Every catalog tweak went through detect, apply, detect, undo and detect, with a state comparison: 124 of 132 passed
+  and none failed. The other 8 cannot be tested in the Sandbox:
+  - 2 Defender items: Defender does not run there.
+  - 2 Wi-Fi items: there is no Wi-Fi adapter.
+  - 4 optional features: they cannot be enabled there. Their undo still completed without errors.
+  These 8 were covered by the 1.1.3 Hyper-V run and were not re-run for this change.
+- Over-the-shoulder elevation was tested with unit tests, not with a real second account.
+
+### Fixes
+- **Undo marked items as undone even when their restore failed.** A failed item disappeared from History, drift
+  checks and *Undo all*, with no way to retry. Now only items whose every step was restored (or deliberately left in
+  place) are marked undone; the others stay in effect, are listed in the result (`NotUndoneItems`) and in the log, and
+  a second undo retries only the steps that failed (steps already restored are remembered in the session, so an
+  Exec `Revert` never runs twice). The same rule applies to `-RollbackOnError`: a rollback that cannot restore
+  everything ends as `RollbackFailed` (not `RolledBack`) and stays undoable. A *Revert* that falls back to catalog
+  defaults now reports `CompletedWithErrors` and a failure count when a step fails, so the CLI exits with 1.
+- **Restore failures were silent.** Registry, service, firewall rule, firewall group, firewall rule state and DNS
+  restores used `-ErrorAction SilentlyContinue`, so Undo could report success while the setting was unchanged.
+  - Registry restores read the value back and fail when it differs from the snapshot.
+  - Service restores verify the startup type. A service that does not start, or does not stop on apply, is logged
+    as a warning; the startup type, which is the persistent setting, was already set.
+  - Firewall and DNS restores collect every failure and report it. A rule, task or network adapter that no longer
+    exists is reported as "not reverted" instead of silently skipped. DNS finds the adapter by its GUID, because
+    `ifIndex` changes after a driver reinstall.
+- **Per-user tweaks went to the wrong account.**
+  - **Elevating with another administrator account** (a standard user approves UAC with an admin password). Per-user
+    (HKCU) tweaks used to change the administrator's settings instead of the signed-in user's. They now go to the
+    hive of the user who owns Explorer in the session. That is the same rule the Privacy Cleaner already used, and it
+    is now shared through `Get-WinWardenSignedInUser`. The startup manager reads from the same place it writes, and
+    Explorer is not restarted from the elevated process in that case (it would come back as the administrator).
+  - **Remoting / Fleet and services (session 0).** There is no signed-in user, so per-user items are now skipped
+    with a clear reason (use `-User <name>` or `-AllUsers`). Before, they were applied to the remoting account's own
+    hive, and Explorer was not restarted there.
+
+### Tests
+- New regression tests: a failed restore keeps the item active and a retry finishes it; a restore that does not stick
+  is an error; `RollbackFailed`; per-user routing for over-the-shoulder elevation; per-user items skipped without a
+  signed-in user.
+
 ## 1.1.3 - verified in a Hyper-V virtual machine
 
 Everything the Sandbox cannot cover was run in a Hyper-V VM (Windows 11 Pro 26300, Secure Boot, vTPM), each phase

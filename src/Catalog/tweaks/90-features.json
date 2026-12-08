@@ -9,12 +9,14 @@
       "Id": "Feat.Sandbox", "Kind": "Tweak", "Risk": "Safe", "Group": "Optional features", "RequiresReboot": true, "Requires": ["NotHome"],
       "Title": "Windows Sandbox",
       "Description": "A disposable virtual desktop for testing unknown programs safely (and for testing WinWarden itself). Pro/Enterprise only; needs virtualization enabled in BIOS.",
+      "Warnings": ["Needs Pro, Enterprise or Education and hardware virtualization; turns on Hyper-V components that slow down or conflict with older VirtualBox and VMware versions and some game anti-cheat.", "Restart required."],
       "Actions": [ { "Type": "Feature", "FeatureName": "Containers-DisposableClientVM", "State": "Enabled" } ]
     },
     {
       "Id": "Feat.WSL", "Kind": "Tweak", "Risk": "Safe", "Group": "Optional features", "RequiresReboot": true,
       "Title": "Windows Subsystem for Linux",
       "Description": "Enables WSL and the Virtual Machine Platform. Install a distribution afterwards with 'wsl --install'.",
+      "Warnings": ["Also turns on Virtual Machine Platform (Hyper-V based), which can conflict with older VirtualBox and VMware versions and some game anti-cheat.", "A Linux distribution is installed separately (wsl --install). Restart required."],
       "Actions": [
         { "Type": "Feature", "FeatureName": "Microsoft-Windows-Subsystem-Linux", "State": "Enabled" },
         { "Type": "Feature", "FeatureName": "VirtualMachinePlatform", "State": "Enabled" }
@@ -31,6 +33,7 @@
       "Id": "Feat.DotNet35", "Kind": "Tweak", "Risk": "Safe", "Group": "Optional features",
       "Title": ".NET Framework 3.5",
       "Description": "Required by many older programs and games. Downloads from Windows Update.",
+      "Warnings": ["Its files are downloaded from Windows Update, so an internet connection is needed. It is serviced by Windows Update like the rest of Windows."],
       "Actions": [ { "Type": "Feature", "FeatureName": "NetFx3", "State": "Enabled" } ]
     }
   ]

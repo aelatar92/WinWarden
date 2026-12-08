@@ -14,27 +14,8 @@ function Get-WinWardenChromiumProfiles {
 }
 
 function Get-WinWardenCleanUser {
-    <#
-        The person at the keyboard. WinWarden runs elevated, and when an administrator approves the UAC
-        prompt with another account, this process's %LOCALAPPDATA% and HKCU belong to that account, not
-        to the user whose traces should be cleaned. The owner of Explorer in this session is that user.
-    #>
-    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $self = [pscustomobject]@{ Sid = $me; Profile = $env:USERPROFILE; Local = $env:LOCALAPPDATA; Roaming = $env:APPDATA; Hkcu = 'HKCU:'; Other = $false }
-    try {
-        $sess = (Get-Process -Id $PID).SessionId
-        $ex = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" -ErrorAction Stop | Where-Object { $_.SessionId -eq $sess } | Select-Object -First 1
-        if (-not $ex) { return $self }
-        $sid = (Invoke-CimMethod -InputObject $ex -MethodName GetOwnerSid -ErrorAction Stop).Sid
-        if (-not $sid -or $sid -eq $me) { return $self }
-        $prof = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction Stop).ProfileImagePath
-        if (-not $prof -or -not (Test-Path -LiteralPath "Registry::HKEY_USERS\$sid")) { return $self }
-        # Shell folders of that user (they can be redirected), with the default layout as fallback.
-        $sf = Get-ItemProperty "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders" -ErrorAction SilentlyContinue
-        $local = if ($sf -and $sf.'Local AppData') { $sf.'Local AppData' } else { Join-Path $prof 'AppData\Local' }
-        $roam = if ($sf -and $sf.AppData) { $sf.AppData } else { Join-Path $prof 'AppData\Roaming' }
-        return [pscustomobject]@{ Sid = $sid; Profile = $prof; Local = $local; Roaming = $roam; Hkcu = "Registry::HKEY_USERS\$sid"; Other = $true }
-    } catch { return $self }
+    <# The person at the keyboard, whose traces are cleaned. One shared rule for every module: see Get-WinWardenSignedInUser. #>
+    return (Get-WinWardenSignedInUser)
 }
 
 function Get-WinWardenCleanTargets {
